@@ -109,7 +109,13 @@ sudo make uninstall
 
 ```text
 src/
-  main.rs       UI (egui) + download dialog + i18n
+  main.rs       Entry point + module wiring
+  app/          App state and actions (library, sync, downloads)
+  ui/           egui update loop, panels, dialogs and pages
+  lang.rs       i18n and locale detection
+  model.rs      Shared types and name/path helpers
+  desktop.rs    Fonts, browser/folder launching, window icon
+  probes.rs     `--probe-*` diagnostics
   meta_auth.rs  Meta SSO sign-in (default browser), library, APK+data plan, DPAPI
   oculusdb.rs   Public store catalog + covers
   downloader.rs Resumable multi-threaded downloads

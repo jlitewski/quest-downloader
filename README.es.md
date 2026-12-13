@@ -111,7 +111,13 @@ sudo make uninstall
 
 ```text
 src/
-  main.rs       Interfaz (egui) + diálogo de descarga + i18n
+  main.rs       Punto de entrada + cableado de módulos
+  app/          Estado y acciones (biblioteca, sync, descargas)
+  ui/           Bucle de egui, paneles, diálogos y páginas
+  lang.rs       i18n y detección del locale
+  model.rs      Tipos compartidos y utilidades de nombres/rutas
+  desktop.rs    Fuentes, apertura de navegador/carpetas, icono de ventana
+  probes.rs     Diagnóstico `--probe-*`
   meta_auth.rs  SSO de Meta (navegador predeterminado), biblioteca, plan APK+datos, DPAPI
   oculusdb.rs   Catálogo público + portadas
   downloader.rs Descargas reanudables multihilo
