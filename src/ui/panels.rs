@@ -15,7 +15,7 @@ impl App {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button(tr(lang, "File"), |ui| {
                     if ui.button(tr(lang, "Refresh library  F5")).clicked() {
-                        self.do_sync();
+                        self.do_refresh();
                         ui.close_menu();
                     }
                     if ui.button(tr(lang, "Exit  Alt+F4")).clicked() {
@@ -45,7 +45,7 @@ impl App {
                             name.to_string()
                         };
                         if ui.button(label).clicked() {
-                            store::set_setting("lang", code);
+                            store::set(store::Setting::Lang, code);
                             self.lang = code.to_string();
                             set_cur_lang(code);
                             ui.close_menu();
@@ -151,7 +151,7 @@ impl App {
                     .on_hover_text(tr(lang, "Sync (F5)"))
                     .clicked()
                 {
-                    self.do_sync();
+                    self.do_refresh();
                 }
                 let sel = self.selected_game();
                 if ui

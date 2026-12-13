@@ -14,6 +14,7 @@ pub(crate) fn launch_chromium(
     profile: &std::path::Path,
     url: &str,
 ) -> std::io::Result<Child> {
+    clean_stale_profile(profile);
     Command::new(exe)
         .arg(format!("--remote-debugging-port={port}"))
         .arg(format!("--user-data-dir={}", profile.display()))
@@ -31,6 +32,7 @@ pub(crate) fn launch_chromium_headless(
     profile: &std::path::Path,
     url: &str,
 ) -> std::io::Result<Child> {
+    clean_stale_profile(profile);
     Command::new(exe)
         .arg("--headless=new")
         .arg("--disable-gpu")
@@ -41,6 +43,98 @@ pub(crate) fn launch_chromium_headless(
         .arg("--disable-external-intent-requests")
         .arg(url)
         .spawn()
+}
+
+/// Chromium aborts when `SingletonLock` names a live process using the profile.
+///
+/// After a crash the previous browser survives with `init` as its parent, so a
+/// later launch exits immediately and interactive linking waits for a callback
+/// that can never arrive. Close such orphans before spawning. Browsers owned by
+/// this process (same parent) are left alone.
+#[cfg(target_os = "linux")]
+fn clean_stale_profile(profile: &std::path::Path) {
+    let Some(pid) = lock_owner(profile) else {
+        return;
+    };
+    match parent_pid(pid) {
+        None => clear_locks(profile, pid),
+        Some(parent) if parent != std::process::id() && owns_profile(pid, profile) => {
+            crate::meta_auth::note("browser", &format!("closing stale browser pid={pid}"));
+            terminate(pid);
+            clear_locks(profile, pid);
+        }
+        _ => {}
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn clean_stale_profile(_profile: &std::path::Path) {}
+
+#[cfg(target_os = "linux")]
+fn lock_owner(profile: &std::path::Path) -> Option<u32> {
+    let target = std::fs::read_link(profile.join("SingletonLock")).ok()?;
+    let name = target.file_name()?.to_string_lossy().into_owned();
+    name.rsplit_once('-')?.1.parse().ok()
+}
+
+#[cfg(target_os = "linux")]
+fn parent_pid(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // Field 4 (ppid) follows the parenthesized command name.
+    stat.rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
+#[cfg(target_os = "linux")]
+fn owns_profile(pid: u32, profile: &std::path::Path) -> bool {
+    let Ok(raw) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+        return false;
+    };
+    // Chromium may rewrite argv into a single space-separated string, so match
+    // the profile flag as text instead of splitting by NUL.
+    let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+    let browser = ["chrom", "edge", "brave", "vivaldi"]
+        .iter()
+        .any(|name| text.contains(name));
+    let want = format!(
+        "--user-data-dir={}",
+        profile.display().to_string().to_ascii_lowercase()
+    );
+    browser && text.contains(&want)
+}
+
+#[cfg(target_os = "linux")]
+fn terminate(pid: u32) {
+    let pid_text = pid.to_string();
+    let _ = Command::new("/bin/kill")
+        .arg("-TERM")
+        .arg(&pid_text)
+        .status();
+    for _ in 0..20 {
+        if !std::path::Path::new(&format!("/proc/{pid_text}")).exists() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = Command::new("/bin/kill")
+        .arg("-KILL")
+        .arg(&pid_text)
+        .status();
+}
+
+/// Removes Chromium's singleton symlinks only if they still name `pid`.
+#[cfg(target_os = "linux")]
+fn clear_locks(profile: &std::path::Path, pid: u32) {
+    if lock_owner(profile) != Some(pid) {
+        return;
+    }
+    for name in ["SingletonLock", "SingletonCookie", "SingletonSocket"] {
+        std::fs::remove_file(profile.join(name)).ok();
+    }
 }
 
 fn page_ws(port: u16, deadline: Instant) -> QdResult<Ws> {
@@ -473,5 +567,21 @@ pub(crate) fn wait_callback(port: u16, deadline: Instant) -> QdResult<String> {
             }
         }
         std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::lock_owner;
+
+    #[test]
+    fn reads_the_singleton_lock_pid() {
+        let dir = std::env::temp_dir().join(format!("qd-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).ok();
+        let link = dir.join("SingletonLock");
+        std::fs::remove_file(&link).ok();
+        std::os::unix::fs::symlink("host-4242", &link).expect("symlink");
+        assert_eq!(lock_owner(&dir), Some(4242));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

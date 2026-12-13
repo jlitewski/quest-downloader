@@ -18,7 +18,7 @@ impl App {
             let r = (|| -> QdResult<meta_auth::Plan> {
                 let token = meta_auth::profile_token()?;
                 // Without entitlement, the CDN returns 404 and the failure looked silent.
-                let uid = store::get_setting("meta_user_id");
+                let uid = store::get(store::Setting::MetaUserId);
                 if !uid.is_empty() {
                     if let Some(false) = meta_auth::item_entitlement(&token, &uid, &id) {
                         return Err(QdError::NotEntitled);

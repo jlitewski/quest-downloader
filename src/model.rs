@@ -50,12 +50,8 @@ pub(crate) enum AsyncMsg {
     DownloadFailed(QdError),
 }
 
-pub(crate) fn game_platform(g: &store::Game) -> String {
-    g.info
-        .get("platform")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string()
+pub(crate) fn game_platform(g: &store::Game) -> &str {
+    g.platform.as_str()
 }
 
 pub(crate) fn norm_name(s: &str) -> String {
@@ -126,37 +122,17 @@ pub(crate) fn to_store_app(g: &store::Game) -> oculusdb::StoreApp {
         name: g.name.clone(),
         package: g.package.clone(),
         price: g.price.clone(),
+        price_cents: g.price_cents,
+        price_currency: g.price_currency.clone(),
         size: g.size.clone(),
+        size_bytes: g.size_bytes,
         publisher: g.publisher.clone(),
-        genres: g
-            .info
-            .get("genres")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
+        genres: g.genres.clone(),
         store_url: g.store_url.clone(),
-        image_url: g
-            .info
-            .get("image_url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
-        platform: g
-            .info
-            .get("platform")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
+        image_url: g.image_url.clone(),
+        platform: g.platform.clone(),
         owned: false,
     }
 }
 
-pub(crate) fn mb(bytes: u64) -> String {
-    if bytes == 0 {
-        "?".into()
-    } else if bytes >= 1073741824 {
-        format!("{:.2} GB", bytes as f64 / 1073741824.0)
-    } else {
-        format!("{:.1} MB", bytes as f64 / 1048576.0)
-    }
-}
+pub(crate) use crate::units::mb;

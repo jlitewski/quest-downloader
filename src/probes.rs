@@ -20,6 +20,20 @@ pub(crate) fn handle() -> bool {
         println!("PROBE keyring {}", crate::meta_auth::keyring_probe());
         return true;
     }
+    if std::env::args().any(|a| a == "--probe-db") {
+        println!(
+            "PROBE db path={}",
+            crate::store::app_dir().join("data.db").display()
+        );
+        match crate::store::db_info() {
+            Ok(i) => println!(
+                "PROBE db version={} games={} downloads={} settings={}",
+                i.version, i.games, i.downloads, i.settings
+            ),
+            Err(e) => println!("PROBE db ERR {e}"),
+        }
+        return true;
+    }
     if std::env::args().any(|a| a == "--probe-server") {
         let s = crate::server::toggle();
         println!(
@@ -240,7 +254,7 @@ pub(crate) fn handle() -> bool {
             .unwrap_or_default();
         match crate::meta_auth::profile_token() {
             Ok(token) => {
-                let uid = crate::store::get_setting("meta_user_id");
+                let uid = crate::store::get(crate::store::Setting::MetaUserId);
                 println!(
                     "PROBE ent {app} uid_len={} => {:?}",
                     uid.len(),

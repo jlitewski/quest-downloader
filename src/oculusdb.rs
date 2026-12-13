@@ -31,7 +31,10 @@ pub struct StoreApp {
     pub name: String,
     pub package: String,
     pub price: String,
+    pub price_cents: Option<i64>,
+    pub price_currency: String,
     pub size: String,
+    pub size_bytes: Option<u64>,
     pub publisher: String,
     pub genres: String,
     pub store_url: String,
@@ -109,6 +112,18 @@ pub fn search_store(query: &str, limit: usize) -> QdResult<Vec<StoreApp>> {
                     .join(", ")
             })
             .unwrap_or_default();
+        let raw_price = s(a.get("priceFormatted"));
+        let (price_cents, price_currency) = if raw_price.is_empty() {
+            (Some(0), String::new())
+        } else {
+            crate::units::parse_price(&raw_price)
+        };
+        let raw_size = s(a.get("requiredSpaceAdjustedFormatted"));
+        let size = if raw_size.is_empty() || raw_size.starts_with('-') || raw_size == "?" {
+            String::new()
+        } else {
+            raw_size
+        };
         apps.push(StoreApp {
             id,
             name: a
@@ -118,22 +133,15 @@ pub fn search_store(query: &str, limit: usize) -> QdResult<Vec<StoreApp>> {
                 .map(|v| v.to_string())
                 .unwrap_or_else(|| crate::tr(&crate::cur_lang(), "Unnamed")),
             package: s(a.get("packageName")),
-            price: {
-                let p = s(a.get("priceFormatted"));
-                if p.is_empty() {
-                    crate::tr(&crate::cur_lang(), "Free")
-                } else {
-                    p
-                }
+            price: if raw_price.is_empty() {
+                crate::tr(&crate::cur_lang(), "Free")
+            } else {
+                raw_price
             },
-            size: {
-                let z = s(a.get("requiredSpaceAdjustedFormatted"));
-                if z.is_empty() || z.starts_with('-') || z == "?" {
-                    String::new()
-                } else {
-                    z
-                }
-            },
+            price_cents,
+            price_currency,
+            size_bytes: crate::units::parse_size(&size),
+            size,
             publisher: s(a.get("publisher_name")),
             genres,
             store_url,
@@ -157,6 +165,7 @@ pub struct OculusItem {
     pub name: String,
     pub bundle: Vec<String>,
     pub size: String,
+    pub size_bytes: Option<u64>,
 }
 
 pub fn fetch_item(id: &str) -> Option<OculusItem> {
@@ -205,6 +214,14 @@ pub fn fetch_item(id: &str) -> Option<OculusItem> {
             } else {
                 raw
             }
+        },
+        size_bytes: {
+            let raw = v
+                .get("requiredSpaceAdjustedFormatted")
+                .or_else(|| v.get("totalInstalledSpaceFormatted"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+            crate::units::parse_size(raw)
         },
     })
 }
@@ -307,7 +324,8 @@ pub fn download_cover(url: &str) -> QdResult<Vec<u8>> {
 pub fn save_json(path: &std::path::Path, app: &StoreApp) {
     let v = serde_json::json!({
         "id": app.id, "name": app.name, "package": app.package,
-        "price": app.price, "size": app.size, "publisher": app.publisher,
+        "price": app.price, "price_cents": app.price_cents, "price_currency": app.price_currency,
+        "size": app.size, "size_bytes": app.size_bytes, "publisher": app.publisher,
         "genres": app.genres, "store_url": app.store_url, "platform": app.platform,
     });
     std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new("."))).ok();

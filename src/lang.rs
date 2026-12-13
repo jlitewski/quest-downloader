@@ -36,8 +36,8 @@ pub(crate) fn sys_lang() -> String {
 }
 
 pub(crate) fn eff_lang() -> String {
-    match store::get_setting("lang").as_str() {
-        "es" | "en" => store::get_setting("lang"),
+    match store::get(store::Setting::Lang).as_str() {
+        code @ ("es" | "en") => code.into(),
         _ => sys_lang(),
     }
 }
@@ -163,6 +163,10 @@ pub(crate) fn tr(lang: &str, en: &str) -> String {
         "Resume" => "Reanudar",
         "Cancel" => "Cancelar",
         "No downloads yet. Download from a game card." => "Sin descargas. Descarga desde una ficha.",
+        "Link expired" => "Enlace caducado",
+        "The download link expired. Start it again from the game card." => {
+            "El enlace de descarga caducó. Iníciala de nuevo desde la tarjeta del juego."
+        }
         "Remove «{n}» from the library?" => "¿Quitar «{n}» de la Biblioteca?",
         "Import my games" => "Importar mis juegos",
         "Paste your games (one per line):" => "Pega tus juegos (uno por línea):",

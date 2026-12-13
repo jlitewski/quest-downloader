@@ -304,6 +304,29 @@ pub(crate) fn orders_supported() -> bool {
     )
 }
 
+/// Detects a Chromium that exits immediately (for example because another
+/// process owns the profile lock) instead of waiting 10 minutes for a callback.
+#[cfg(target_os = "linux")]
+fn ensure_browser_started(child: &mut Child) -> QdResult<()> {
+    std::thread::sleep(Duration::from_millis(350));
+    match child.try_wait() {
+        Ok(Some(status)) => Err(QdError::launch(
+            crate::tr(&crate::cur_lang(), "Could not open the browser"),
+            std::io::Error::other(format!("the browser exited immediately ({status})")),
+        )),
+        Ok(None) => Ok(()),
+        Err(e) => Err(QdError::launch(
+            crate::tr(&crate::cur_lang(), "Could not open the browser"),
+            e,
+        )),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ensure_browser_started(_child: &mut Child) -> QdResult<()> {
+    Ok(())
+}
+
 fn edge_login(
     confirm: &str,
     port: u16,
@@ -318,6 +341,10 @@ fn edge_login(
         )
     })?;
     center_window(child.id());
+    if let Err(e) = ensure_browser_started(&mut child) {
+        let _ = child.kill();
+        return Err(e);
+    }
     match wait_callback(port, deadline) {
         Ok(url) => Ok((child, url)),
         Err(e) => {
@@ -366,6 +393,11 @@ pub fn login(confirm: &str, port: u16, profile: &std::path::Path) -> QdResult<(C
             match launch_chromium(&exe, port, profile, confirm) {
                 Ok(mut child) => {
                     center_window(child.id());
+                    if let Err(e) = ensure_browser_started(&mut child) {
+                        crate::meta_auth::note("sso", &format!("Chromium did not stay open: {e}"));
+                        let _ = child.kill();
+                        return Err(e);
+                    }
                     match wait_callback(port, deadline) {
                         Ok(url) => {
                             crate::meta_auth::note("sso", "callback ok (Chromium)");

@@ -90,15 +90,19 @@ impl App {
                                                 name: p.name.clone(),
                                                 package: p.package.clone(),
                                                 price: p.price.clone(),
+                                                price_cents: p.price_cents,
+                                                price_currency: p.price_currency.clone(),
                                                 size: p.size.clone(),
+                                                size_bytes: p.size_bytes,
                                                 publisher: p.publisher.clone(),
                                                 store_url: p.store_url.clone(),
+                                                platform: p.platform.clone(),
+                                                genres: p.genres.clone(),
+                                                image_url: p.image_url.clone(),
+                                                art_url: String::new(),
+                                                xbuy: None,
                                                 owned: false,
                                                 verified_at: 0,
-                art_url: String::new(),
-                                                                                    info: serde_json::json!({
-                                                    "genres": p.genres, "image_url": p.image_url, "platform": p.platform,
-                                                }),
                                             };
                                             store::library_add(&g);
                                         }

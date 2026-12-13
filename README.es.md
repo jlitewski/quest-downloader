@@ -47,7 +47,9 @@ Requisitos: Windows 10/11 de 64 bits. Sin runtimes, sin permisos de administrado
 4. **Tienda**: busca en el catálogo de la Store, abre resultados en la Store, añádelos a tu
    biblioteca o descárgalos directamente.
 5. **Descargas**: descargas en curso con progreso, pausa/reanudación/cancelación y botón
-   *Abrir carpeta*. Se reanudan con `Range` HTTP donde el servidor lo permite.
+   *Abrir carpeta*. El historial se conserva entre reinicios: las descargas sin terminar
+   mantienen el archivo parcial y se reinician desde la ficha del juego con un enlace nuevo.
+   Se reanudan con `Range` HTTP donde el servidor lo permite.
 
 Teclado: `F5` actualizar biblioteca, `Supr` eliminar seleccionado, `Ctrl+1/2/3` cambiar
 de sección.

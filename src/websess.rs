@@ -947,7 +947,7 @@ pub fn rift_session() -> QdResult<String> {
             let _ = headless.wait();
             if r.is_ok() {
                 crate::meta_auth::note("rift", "cookies ok (headless)");
-                crate::store::set_setting("web_cookies_at", &now_secs().to_string());
+                crate::store::set_u64(crate::store::Setting::WebCookiesAt, now_secs());
             } else {
                 crate::meta_auth::note("rift", "no cookies (headless)");
             }
@@ -972,7 +972,7 @@ pub fn rift_session() -> QdResult<String> {
     let _ = child.wait();
     if r.is_ok() {
         crate::meta_auth::note("rift", "cookies ok (visible)");
-        crate::store::set_setting("web_cookies_at", &now_secs().to_string());
+        crate::store::set_u64(crate::store::Setting::WebCookiesAt, now_secs());
     } else {
         crate::meta_auth::note("rift", "no cookies (visible)");
     }

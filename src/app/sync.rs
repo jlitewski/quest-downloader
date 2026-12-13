@@ -7,6 +7,12 @@ use crate::model::{norm_name, AsyncMsg, SyncPage};
 use crate::{meta_auth, store};
 
 impl App {
+    /// Explicit refresh (F5 / Refresh button): re-fetch cover art, then sync.
+    pub(crate) fn do_refresh(&mut self) {
+        self.ensure_covers(true);
+        self.do_sync();
+    }
+
     pub(crate) fn do_sync(&mut self) {
         if !meta_auth::is_linked() || !self.tasks.sync.start() {
             return;
@@ -95,13 +101,19 @@ impl App {
                 name,
                 package: g.package.clone(),
                 price: String::new(),
+                price_cents: None,
+                price_currency: String::new(),
                 size: String::new(),
+                size_bytes: None,
                 publisher: g.publisher.clone(),
                 store_url: format!("https://www.meta.com/experiences/p/{}", g.id),
                 owned: true,
                 verified_at: 0,
                 art_url: g.cover.clone(),
-                info: serde_json::json!({ "genres": g.genres, "platform": "" }),
+                platform: String::new(),
+                genres: g.genres.clone(),
+                image_url: String::new(),
+                xbuy: None,
             });
         }
         let n = fresh.len();
@@ -115,18 +127,18 @@ impl App {
         // No duplicates by name (expanded bundles, editions).
         Self::insert_import_games(&games);
         self.refresh_library();
-        self.ensure_covers();
+        self.ensure_covers(false);
         self.verify_platforms();
     }
 
     pub(crate) fn apply_sync(&mut self, page: SyncPage) {
         let SyncPage { alias, uid, games } = page;
         if !alias.is_empty() {
-            store::set_setting("meta_name", &alias);
+            store::set(store::Setting::MetaName, &alias);
             self.account = alias;
         }
         if !uid.is_empty() {
-            store::set_setting("meta_user_id", &uid);
+            store::set(store::Setting::MetaUserId, &uid);
         }
         self.bypass_500 = false;
         let mut fresh = Vec::with_capacity(games.len());
@@ -142,13 +154,19 @@ impl App {
                 },
                 package: g.package.clone(),
                 price: String::new(),
+                price_cents: None,
+                price_currency: String::new(),
                 size: String::new(),
+                size_bytes: None,
                 publisher: g.publisher.clone(),
                 store_url: format!("https://www.meta.com/experiences/p/{}", g.id),
                 owned: false,
                 verified_at: 0,
                 art_url: String::new(),
-                info: serde_json::json!({ "genres": g.genres }),
+                platform: String::new(),
+                genres: g.genres.clone(),
+                image_url: String::new(),
+                xbuy: None,
             });
         }
         store::library_add_batch(&fresh);
@@ -161,14 +179,14 @@ impl App {
         // the whole catalog finished.
         self.status.clear();
         self.refresh_library();
-        self.ensure_covers();
+        self.ensure_covers(false);
         self.verify_platforms();
     }
 
     pub(crate) fn do_unlink(&mut self) {
         meta_auth::forget();
         self.bypass_500 = false;
-        store::set_setting("meta_name", "");
+        store::set(store::Setting::MetaName, "");
         self.account.clear();
     }
 

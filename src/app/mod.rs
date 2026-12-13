@@ -58,9 +58,16 @@ impl App {
         store::migrate_dirs();
         setup_fonts(&cc.egui_ctx);
         let (tx, rx) = mpsc::channel();
+        // Restores download history; mark it reported so old failures do not
+        // reappear in the status bar at every launch.
+        let dm = Arc::new(DownloadManager::new());
+        let mut dl_reported = std::collections::HashSet::new();
+        for job in dm.snapshot() {
+            dl_reported.insert(job.id);
+        }
         let mut app = Self {
             page: Page::Lib,
-            dm: Arc::new(DownloadManager::new()),
+            dm,
             library: Vec::new(),
             covers: HashMap::new(),
             filter: String::new(),
@@ -72,7 +79,7 @@ impl App {
             lib_total: 0,
             lib_owned: 0,
             last_refresh: std::time::Instant::now(),
-            dl_reported: std::collections::HashSet::new(),
+            dl_reported,
             bypass_500: false,
             pre_sync_owned: 0,
             plat_checked: false,
@@ -86,7 +93,7 @@ impl App {
             confirm_del: false,
             confirm_del_all: false,
             game_jobs: HashMap::new(),
-            account: store::get_setting("meta_name"),
+            account: store::get(store::Setting::MetaName),
             dl_tex: load_ui_icon(
                 &cc.egui_ctx,
                 include_bytes!("../../icons/dl.png"),
@@ -107,7 +114,7 @@ impl App {
         };
         set_cur_lang(&app.lang);
         app.refresh_library();
-        app.ensure_covers();
+        app.ensure_covers(false);
         app
     }
 }

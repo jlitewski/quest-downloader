@@ -17,6 +17,7 @@ mod rift;
 mod server;
 mod store;
 mod ui;
+mod units;
 mod websess;
 
 // Paths used by the existing modules (`crate::tr`, `crate::cur_lang`, ...).

@@ -27,7 +27,7 @@ impl App {
                     .desired_width(220.0),
             );
             if ui.button(tr(&lang, "Refresh library")).clicked() {
-                self.do_sync();
+                self.do_refresh();
             }
             if ui.button(tr(&lang, "Delete card")).clicked() {
                 self.confirm_del = true;
@@ -140,12 +140,7 @@ impl App {
                                     },
                                 );
                                 // PCVR label at the top right.
-                                if g.info
-                                    .get("platform")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    == "rift"
-                                {
+                                if g.platform == "rift" {
                                     let gal = ui.painter().layout_no_wrap(
                                         "PCVR".to_string(),
                                         egui::FontId::proportional(13.0),
@@ -369,19 +364,23 @@ impl App {
                     name: app.name.clone(),
                     package: app.package.clone(),
                     price: app.price.clone(),
+                    price_cents: app.price_cents,
+                    price_currency: app.price_currency.clone(),
                     size: app.size.clone(),
+                    size_bytes: app.size_bytes,
                     publisher: app.publisher.clone(),
                     store_url: app.store_url.clone(),
+                    platform: app.platform.clone(),
+                    genres: app.genres.clone(),
+                    image_url: app.image_url.clone(),
+                    art_url: String::new(),
+                    xbuy: None,
                     owned: false,
                     verified_at: 0,
-                    art_url: String::new(),
-                    info: serde_json::json!({
-                        "genres": app.genres, "image_url": app.image_url, "platform": app.platform,
-                    }),
                 };
                 store::library_add(&g);
                 self.refresh_library();
-                self.ensure_covers();
+                self.ensure_covers(false);
                 if dl {
                     self.page = Page::Dl;
                     self.open_download_dialog(g);
@@ -447,11 +446,18 @@ impl App {
                                     self.dm.pause(&j.id);
                                 }
                             }
-                            JobStatus::Paused | JobStatus::Error
-                                if ui.button(tr(&lang, "Resume")).clicked() =>
-                            {
-                                self.dl_reported.remove(&j.id);
-                                DownloadManager::resume_with(&self.dm, &j.id);
+                            JobStatus::Paused | JobStatus::Error if j.resumable => {
+                                if ui.button(tr(&lang, "Resume")).clicked() {
+                                    self.dl_reported.remove(&j.id);
+                                    DownloadManager::resume_with(&self.dm, &j.id);
+                                }
+                            }
+                            JobStatus::Paused => {
+                                ui.label(
+                                    egui::RichText::new(tr(&lang, "Link expired"))
+                                        .small()
+                                        .color(egui::Color32::GRAY),
+                                );
                             }
                             _ => {}
                         }

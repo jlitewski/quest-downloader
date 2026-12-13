@@ -45,7 +45,8 @@ Requirements: Windows 10/11 64-bit. No runtime, no admin rights, no network driv
 4. **Store**: search the Meta Quest Store catalog, open results in the Store, add them to
    your library or download them directly.
 5. **Downloads**: active downloads with progress, pause/resume/cancel, plus *Open folder*.
-   Downloads resume with HTTP `Range` where the server allows it.
+   History survives restarts: unfinished jobs keep their partial file and restart from the
+   game card with a fresh link. Downloads resume with HTTP `Range` where the server allows it.
 
 Keyboard: `F5` refresh library, `Delete` remove selected, `Ctrl+1/2/3` switch sections.
 

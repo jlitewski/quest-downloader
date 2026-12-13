@@ -81,12 +81,12 @@ fn random_token() -> Option<String> {
 }
 
 fn token() -> String {
-    let old = crate::store::get_setting("srv_token");
+    let old = crate::store::get(crate::store::Setting::SrvToken);
     if !old.trim().is_empty() {
         return old;
     }
     if let Some(t) = random_token() {
-        crate::store::set_setting("srv_token", &t);
+        crate::store::set(crate::store::Setting::SrvToken, &t);
         return t;
     }
     let t = format!(
@@ -97,7 +97,7 @@ fn token() -> String {
             .unwrap_or(0),
         std::process::id()
     );
-    crate::store::set_setting("srv_token", &t);
+    crate::store::set(crate::store::Setting::SrvToken, &t);
     t
 }
 

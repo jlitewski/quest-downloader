@@ -100,7 +100,7 @@ impl App {
     pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         // Global shortcuts
         if ctx.input(|i| i.key_pressed(egui::Key::F5)) {
-            self.do_sync();
+            self.do_refresh();
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
             // reserved: help

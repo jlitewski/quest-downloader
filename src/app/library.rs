@@ -25,7 +25,9 @@ impl App {
             .and_then(|id| self.library.iter().find(|g| &g.id == id).cloned())
     }
 
-    pub(crate) fn ensure_covers(&self) {
+    /// Fetches missing cover art; `force` re-downloads covers that already
+    /// exist so an explicit refresh picks up updated artwork.
+    pub(crate) fn ensure_covers(&self, force: bool) {
         let tx = self.tx.clone();
         let games = store::library_all()
             .into_iter()
@@ -34,7 +36,7 @@ impl App {
         std::thread::spawn(move || {
             for g in games {
                 let dest = store::covers_dir().join(format!("{}.jpg", g.id));
-                if dest.exists() {
+                if !force && dest.exists() {
                     continue;
                 }
                 let mut urls = vec![];
@@ -45,10 +47,8 @@ impl App {
                 urls.push(oculusdb::qsdb_cover(&g.id, "cover_square"));
                 urls.push(oculusdb::qsdb_cover(&g.id, "cover_landscape"));
                 urls.push(format!("https://oculusdb.rui2015.me/cdn/images/{}", g.id));
-                if let Some(img) = g.info.get("image_url").and_then(|v| v.as_str()) {
-                    if !img.is_empty() {
-                        urls.push(img.to_string());
-                    }
+                if !g.image_url.is_empty() {
+                    urls.push(g.image_url.clone());
                 }
                 urls.extend(oculusdb::artwork_list(&g.id));
                 for u in urls {
@@ -67,9 +67,7 @@ impl App {
     }
 
     pub(crate) fn load_cover(&mut self, ctx: &egui::Context, id: &str, bytes: &[u8]) {
-        if self.covers.contains_key(id) {
-            return;
-        }
+        // Replaces an existing texture: forced cover refreshes arrive here too.
         let Ok(img) = image::load_from_memory(bytes) else {
             return;
         };
@@ -109,7 +107,7 @@ impl App {
             }
             if linked {
                 if let Ok(token) = meta_auth::profile_token() {
-                    let uid = store::get_setting("meta_user_id");
+                    let uid = store::get(store::Setting::MetaUserId);
                     if !uid.is_empty() {
                         // Real per-app entitlement (verify_entitlement).
                         // Bounded parallel: 6 checks at a time.
@@ -187,24 +185,26 @@ impl App {
                         name,
                         package: String::new(),
                         price: String::new(),
+                        price_cents: None,
+                        price_currency: String::new(),
                         size: String::new(),
+                        size_bytes: None,
                         publisher: String::new(),
                         store_url: format!("https://www.meta.com/experiences/p/{cid}"),
+                        platform: "quest".into(),
+                        genres: String::new(),
+                        image_url: String::new(),
+                        art_url: String::new(),
+                        xbuy: None,
                         owned: true,
                         verified_at: 0,
-                        art_url: String::new(),
-                        info: serde_json::json!({ "platform": "quest" }),
                     });
                     added += 1;
                 }
             }
             // 2) Platform and details of listed items (price, size, package, genres).
             for g in store::library_all() {
-                let plat = g
-                    .info
-                    .get("platform")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
+                let plat = g.platform.as_str();
                 let needs = plat.is_empty() || g.price.is_empty() || g.package.is_empty();
                 if needs {
                     if let Some(it) = oculusdb::fetch_item(&g.id) {
@@ -222,10 +222,13 @@ impl App {
                                 if let Some(pick) = list.into_iter().find(|r| r.id == g.id) {
                                     if !pick.price.is_empty() {
                                         full.price = pick.price;
+                                        full.price_cents = pick.price_cents;
+                                        full.price_currency = pick.price_currency;
                                         touched = true;
                                     }
                                     if !pick.size.is_empty() {
                                         full.size = pick.size;
+                                        full.size_bytes = pick.size_bytes;
                                         touched = true;
                                     }
                                     if !pick.package.is_empty() {
@@ -246,24 +249,18 @@ impl App {
                                         full.art_url.clone()
                                     };
                                     if !pick.genres.is_empty() {
-                                        full.info = serde_json::json!({
-                                            "genres": pick.genres, "image_url": pick.image_url,
-                                            "platform": full.info.get("platform").and_then(|v| v.as_str()).unwrap_or(""),
-                                        });
+                                        full.genres = pick.genres;
+                                        touched = true;
                                     }
-                                    if let Some(row) =
-                                        store::library_all().into_iter().find(|r| r.id == g.id)
-                                    {
-                                        full.info["platform"] = serde_json::json!(row
-                                            .info
-                                            .get("platform")
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or(""));
+                                    if !pick.image_url.is_empty() {
+                                        full.image_url = pick.image_url;
+                                        touched = true;
                                     }
                                 }
                             }
                             if full.size.is_empty() && !it.size.is_empty() {
                                 full.size = it.size.clone();
+                                full.size_bytes = it.size_bytes;
                                 touched = true;
                             }
                             if touched {
@@ -277,22 +274,21 @@ impl App {
             crate::meta_auth::note("platform", &format!("verified: +{added} -{removed} rift"));
             // 3) Cross-buy: twin on the other platform (QSDB confirms it).
             for g in store::library_all() {
-                if g.info.get("xbuy").and_then(|v| v.as_str()).is_some() {
+                if g.xbuy.is_some() {
                     continue;
                 }
-                let my_plat = g
-                    .info
-                    .get("platform")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let want = if my_plat == "rift" { "quest" } else { "rift" };
+                let want = if g.platform == "rift" {
+                    "quest"
+                } else {
+                    "rift"
+                };
                 let norm = norm_name(&g.name);
                 let twin = oculusdb::search_store(&g.name, 10).ok().and_then(|list| {
                     list.into_iter()
                         .find(|a| a.platform == want && norm_name(&a.name) == norm)
                 });
                 let Some(twin) = twin else {
-                    store::library_set_info(&g.id, "xbuy", "false");
+                    store::library_set_xbuy(&g.id, Some(false));
                     continue;
                 };
                 // The proof is the QSDB page on the Quest side.
@@ -303,16 +299,11 @@ impl App {
                 };
                 match oculusdb::qsdb_has_crossbuy(&qid) {
                     Some(true) => {
-                        store::library_set_info(&g.id, "xbuy", "true");
+                        store::library_set_xbuy(&g.id, Some(true));
                         let tnorm = norm_name(&twin.name);
-                        let exists = store::library_all().iter().any(|r| {
-                            norm_name(&r.name) == tnorm
-                                && r.info
-                                    .get("platform")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    == want
-                        });
+                        let exists = store::library_all()
+                            .iter()
+                            .any(|r| norm_name(&r.name) == tnorm && r.platform == want);
                         if !exists {
                             store::library_add(&store::Game {
                                 id: twin.id.clone(),
@@ -322,22 +313,28 @@ impl App {
                                     twin.name.clone()
                                 },
                                 package: twin.package.clone(),
-                                price: String::new(),
-                                size: String::new(),
+                                price: twin.price.clone(),
+                                price_cents: twin.price_cents,
+                                price_currency: twin.price_currency.clone(),
+                                size: twin.size.clone(),
+                                size_bytes: twin.size_bytes,
                                 publisher: twin.publisher.clone(),
                                 store_url: format!(
                                     "https://www.meta.com/experiences/p/{}",
                                     twin.id
                                 ),
+                                platform: want.into(),
+                                genres: String::new(),
+                                image_url: String::new(),
+                                art_url: String::new(),
+                                xbuy: Some(true),
                                 owned: true,
                                 verified_at: 0,
-                                art_url: String::new(),
-                                info: serde_json::json!({ "platform": want, "xbuy": "true" }),
                             });
                             added += 1;
                         }
                     }
-                    Some(false) => store::library_set_info(&g.id, "xbuy", "false"),
+                    Some(false) => store::library_set_xbuy(&g.id, Some(false)),
                     None => {}
                 }
                 std::thread::sleep(std::time::Duration::from_millis(150));
@@ -350,11 +347,7 @@ impl App {
                     if !g.size.is_empty() {
                         continue;
                     }
-                    let plat = g
-                        .info
-                        .get("platform")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
+                    let plat = g.platform.as_str();
                     if plat == "rift" {
                         continue;
                     }
@@ -368,6 +361,7 @@ impl App {
                         if total > 0 {
                             let mut full = g.clone();
                             full.size = crate::mb(total);
+                            full.size_bytes = Some(total);
                             store::library_add(&full);
                             nsized += 1;
                         }

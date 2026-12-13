@@ -135,7 +135,7 @@ impl App {
     fn on_platform_done(&mut self, added: u32, removed: u32) {
         let rerun = self.tasks.verify.finish("verify");
         self.refresh_library();
-        self.ensure_covers();
+        self.ensure_covers(false);
         if added + removed > 0 {
             let mut msg = format!("{} +{added}", tr(&self.lang, "Verified:"));
             if removed > 0 {
@@ -263,7 +263,7 @@ impl App {
         match r {
             Ok(alias) => {
                 if !alias.is_empty() {
-                    store::set_setting("meta_name", &alias);
+                    store::set(store::Setting::MetaName, &alias);
                     self.account = alias;
                 }
                 self.do_sync();
