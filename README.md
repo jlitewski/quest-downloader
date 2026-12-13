@@ -133,6 +133,8 @@ libraries), a blinking "Error 500, click here to bypass" button appears in the
 header. It imports your games from the purchase history (one browser login,
 then automatic — the library fills in progressively). Only full games are
 listed: no DLCs, no bundles, no refunds; Rift titles keep a green PCVR tag.
+The import works with Chromium-based browsers (CDP) and Firefox (WebDriver
+BiDi): it first tries headless, then opens a window if you need to sign in.
 
 ### Incomplete downloads in big games
 

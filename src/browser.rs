@@ -315,13 +315,27 @@ fn launch_firefox(
     profile: &std::path::Path,
 ) -> std::io::Result<Child> {
     // Sin URL: la navegación la ordena BiDi (una sola ventana).
-    Command::new(exe)
-        .arg("-new-instance")
+    launch_firefox_url(exe, port, profile, "about:blank", false)
+}
+
+/// Lanza Firefox con BiDi. `headless` para capturas sin ventana.
+pub(crate) fn launch_firefox_url(
+    exe: &str,
+    port: u16,
+    profile: &std::path::Path,
+    url: &str,
+    headless: bool,
+) -> std::io::Result<Child> {
+    let mut cmd = Command::new(exe);
+    if headless {
+        cmd.arg("-headless");
+    }
+    cmd.arg("-new-instance")
         .arg("--profile")
         .arg(profile)
         .arg("--remote-debugging-port")
         .arg(port.to_string())
-        .arg("about:blank")
+        .arg(url)
         .spawn()
 }
 
@@ -464,10 +478,176 @@ fn bidi_wait(port: u16, deadline: Instant, url: &str) -> Result<String, String> 
         ];
         for url in urls.drain(..) {
             if url.starts_with("oculus://") || url.starts_with("oculus-client://") {
+                // Cierre ordenado: Firefox vuelca cookies al perfil, así la
+                // importación de pedidos puede reutilizar la sesión.
+                let _ = bidi_cmd(
+                    &mut ws,
+                    999,
+                    "browser.close",
+                    r#"{}"#,
+                    Instant::now() + Duration::from_secs(2),
+                );
                 return Ok(url.to_string());
             }
         }
     }
+}
+
+/// Sesión WebDriver BiDi reutilizable (Firefox). La usan el login y la
+/// importación de pedidos, que antes solo funcionaba con CDP.
+pub(crate) struct Bidi {
+    ws: Ws,
+    context: String,
+    next: u32,
+    deadline: Instant,
+}
+
+impl Bidi {
+    pub(crate) fn connect(port: u16, deadline: Instant) -> Result<Self, String> {
+        let mut ws = loop {
+            if Instant::now() > deadline {
+                return Err("BiDi: sin respuesta.".into());
+            }
+            match Ws::connect("127.0.0.1", port, "/session") {
+                Ok(mut w) => {
+                    w.stream
+                        .set_read_timeout(Some(Duration::from_secs(1)))
+                        .map_err(|e| e.to_string())?;
+                    break w;
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(500)),
+            }
+        };
+        let r = bidi_cmd(&mut ws, 1, "session.new", r#"{"capabilities":{}}"#, deadline)?;
+        if !bidi_ok(&r) {
+            return Err("BiDi: sesión no creada.".into());
+        }
+        let mut bidi = Self {
+            ws,
+            context: String::new(),
+            next: 2,
+            deadline,
+        };
+        bidi.context = bidi.find_context(deadline)?;
+        Ok(bidi)
+    }
+
+    /// Reutiliza la ventana que Firefox abrió al arrancar.
+    fn find_context(&mut self, deadline: Instant) -> Result<String, String> {
+        let id = self.take_id();
+        let mut ctx = bidi_cmd(
+            &mut self.ws,
+            id,
+            "browsingContext.getTree",
+            r#"{}"#,
+            deadline,
+        )
+        .ok()
+        .and_then(|r| {
+            r.pointer("/result/contexts/0/context")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_default();
+        if ctx.is_empty() {
+            let id = self.take_id();
+            let r = bidi_cmd(
+                &mut self.ws,
+                id,
+                "browsingContext.create",
+                r#"{"type":"window"}"#,
+                deadline,
+            )?;
+            ctx = r
+                .pointer("/result/context")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+        }
+        if ctx.is_empty() {
+            Err("BiDi: sin ventana.".into())
+        } else {
+            Ok(ctx)
+        }
+    }
+
+    fn take_id(&mut self) -> u32 {
+        let id = self.next;
+        self.next += 1;
+        id
+    }
+
+    pub(crate) fn set_deadline(&mut self, deadline: Instant) {
+        self.deadline = deadline;
+    }
+
+    pub(crate) fn navigate(&mut self, url: &str) -> Result<(), String> {
+        let id = self.take_id();
+        let params = serde_json::json!({ "context": self.context, "url": url }).to_string();
+        let r = bidi_cmd(
+            &mut self.ws,
+            id,
+            "browsingContext.navigate",
+            &params,
+            self.deadline,
+        )?;
+        if bidi_ok(&r) {
+            Ok(())
+        } else {
+            Err("BiDi: navegación rechazada.".into())
+        }
+    }
+
+    /// Evalúa JavaScript en la página y devuelve el valor serializable.
+    pub(crate) fn eval(&mut self, expression: &str) -> Result<serde_json::Value, String> {
+        let id = self.take_id();
+        let params = serde_json::json!({
+            "expression": expression,
+            "target": { "context": self.context },
+            "awaitPromise": true,
+            "resultOwnership": "root",
+        })
+        .to_string();
+        let r = bidi_cmd(&mut self.ws, id, "script.evaluate", &params, self.deadline)?;
+        let result = r
+            .pointer("/result/result")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        if result.get("type").and_then(|t| t.as_str()) == Some("exception") {
+            // Un error JS (p.ej. `document.body` aún no existe) no invalida la
+            // sesión: se trata como valor vacío.
+            return Ok(serde_json::Value::Null);
+        }
+        Ok(result.get("value").cloned().unwrap_or(serde_json::Value::Null))
+    }
+
+    pub(crate) fn eval_string(&mut self, expression: &str) -> String {
+        self.eval(expression)
+            .ok()
+            .and_then(|v| v.as_str().map(|s| s.to_string()))
+            .unwrap_or_default()
+    }
+
+    /// Cierre ordenado (flush de cookies/perfil). Best-effort y con deadline
+    /// corto: muchos navegadores cierran el socket sin responder.
+    pub(crate) fn close(&mut self) {
+        let id = self.take_id();
+        let _ = bidi_cmd(
+            &mut self.ws,
+            id,
+            "browser.close",
+            r#"{}"#,
+            Instant::now() + Duration::from_secs(2),
+        );
+    }
+}
+
+/// ¿Hay un navegador válido para importar pedidos (CDP o BiDi)?
+pub(crate) fn orders_supported() -> bool {
+    matches!(
+        detect(),
+        DefaultBrowser::Chromium(_) | DefaultBrowser::Firefox(_)
+    )
 }
 
 fn edge_login(

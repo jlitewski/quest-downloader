@@ -123,12 +123,23 @@ impl App {
                     if !err && n > 0 {
                         let pre = self.pre_sync_owned;
                         if n < pre || (pre == 0 && n >= 9) {
-                            crate::meta_auth::note(
-                                "sync",
-                                &format!("parcial {n}/{pre}: encadenando pedidos"),
-                            );
-                            self.status = tr(&lang, "Sync parcial, completando vía web…");
-                            self.do_import_orders();
+                            if crate::browser::orders_supported() {
+                                crate::meta_auth::note(
+                                    "sync",
+                                    &format!("parcial {n}/{pre}: encadenando pedidos"),
+                                );
+                                self.status = tr(&lang, "Sync parcial, completando vía web…");
+                                self.do_import_orders();
+                            } else {
+                                crate::meta_auth::note(
+                                    "sync",
+                                    &format!("parcial {n}/{pre}: sin navegador compatible"),
+                                );
+                                self.status = tr(
+                                    &lang,
+                                    "Biblioteca parcial: no se encontró un navegador compatible para importar pedidos.",
+                                );
+                            }
                         }
                     }
                 }

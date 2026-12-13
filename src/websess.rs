@@ -20,6 +20,88 @@ pub fn web_profile() -> std::path::PathBuf {
     crate::store::app_dir().join("web-profile")
 }
 
+/// La importación de pedidos usa CDP (Chromium) o BiDi (Firefox). Solo si no
+/// hay ninguno se avisa; el mensaje aclara que la vinculación no falla.
+fn needs_supported_browser() -> String {
+    crate::tr(
+        &crate::cur_lang(),
+        "No se encontró un navegador compatible para importar el historial de pedidos (Chrome, Chromium, Edge o Firefox); la vinculación de la cuenta no se ve afectada.",
+    )
+}
+
+fn needs_chromium_rift() -> String {
+    crate::tr(
+        &crate::cur_lang(),
+        "Las descargas Rift necesitan Chrome, Chromium o Edge. Firefox no es compatible con este paso.",
+    )
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::*;
+    use crate::browser::Bidi;
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    fn pct(s: &str) -> String {
+        let mut out = String::new();
+        for b in s.bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                out.push(b as char);
+            } else {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+        out
+    }
+
+    /// La ruta Firefox/BiDi debe poder evaluar JS y extraer pedidos del DOM.
+    ///
+    /// `cargo test firefox_bidi_extracts_orders -- --ignored --test-threads=1`
+    #[test]
+    #[ignore = "abre Firefox headless"]
+    fn firefox_bidi_extracts_orders() {
+        let crate::browser::DefaultBrowser::Firefox(exe) = crate::browser::detect() else {
+            eprintln!("Firefox no disponible; test omitido");
+            return;
+        };
+        let profile = std::env::temp_dir().join(format!("qd-ff-orders-{}", std::process::id()));
+        std::fs::create_dir_all(&profile).unwrap();
+        let port = {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let html = r#"<pre>{"status":"COMPLETED","app_store_item":{"__typename":"XSHOCApplication","id":"12345","display_name":"Test Game","icon_image":{"uri":"https://example.com/c.jpg"}}}</pre>"#;
+        let url = format!("data:text/html,{}", pct(html));
+        let mut child =
+            crate::browser::launch_firefox_url(&exe, port, &profile, &url, true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut bidi = Bidi::connect(port, deadline).expect("BiDi");
+        let _ = bidi.navigate(&url);
+
+        let mut out = vec![];
+        let mut wait = Instant::now();
+        loop {
+            let mut eval = |expr: &str| bidi.eval_string(expr);
+            dom_extract_with(&mut eval, &mut out);
+            if !out.is_empty() || wait.elapsed() > Duration::from_secs(8) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            wait = Instant::now();
+        }
+        assert_eq!(bidi.eval("40+2").ok(), Some(serde_json::json!(42)));
+
+        let _ = child.kill();
+        let _ = child.wait();
+        std::fs::remove_dir_all(&profile).ok();
+        assert!(
+            out.iter().any(|(id, name, _)| id == "12345" && name == "Test Game"),
+            "pedidos extraídos: {out:?}"
+        );
+    }
+}
+
 /// Eventos CDP guardados mientras `cdp_call` espera su respuesta (los eval
 /// los descartaban: ahí se perdían cuerpos). `drain` los consume.
 static PENDING: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> =
@@ -629,12 +711,11 @@ fn drain(ws: &mut crate::meta_auth::Ws, idc: &mut u32, secs: u64, out: &mut Vec<
 /// Extrae pedidos incrustados en el HTML (Meta los pinta sin pedirlos por red).
 const DOM_JS: &str = r#"(()=>{const h=document.documentElement.innerHTML;const out=[];const re=/"status":"([A-Z_]+)"[\s\S]{0,3000}?"app_store_item":\{"__typename":"([^"]+)","id":"(\d+)","display_name":"((?:[^"\\]|\\.)*)"(?:[\s\S]{0,1500}?"uri":"((?:[^"\\]|\\.)*)")?/g;let m;let g=0;while((m=re.exec(h))&&g++<3000){out.push([m[1],m[2],m[3],m[4],m[5]||""]);}return JSON.stringify(out);})()"#;
 
-fn dom_extract(
-    ws: &mut crate::meta_auth::Ws,
-    idc: &mut u32,
+fn dom_extract_with(
+    eval: &mut dyn FnMut(&str) -> String,
     out: &mut Vec<(String, String, String)>,
 ) {
-    let t = eval(ws, idc, DOM_JS);
+    let t = eval(DOM_JS);
     if t.is_empty() {
         return;
     }
@@ -667,6 +748,15 @@ fn dom_extract(
     if n > 0 {
         crate::meta_auth::note("pedidos", &format!("{} juegos", out.len()));
     }
+}
+
+fn dom_extract(
+    ws: &mut crate::meta_auth::Ws,
+    idc: &mut u32,
+    out: &mut Vec<(String, String, String)>,
+) {
+    let mut e = |expr: &str| eval(ws, idc, expr);
+    dom_extract_with(&mut e, out);
 }
 
 /// Emite el progreso si hay novedades (la UI va pintando la Biblioteca).
@@ -859,7 +949,7 @@ pub fn rift_session() -> Result<String, String> {
     std::fs::create_dir_all(&profile).ok();
     let exe = match crate::browser::detect() {
         crate::browser::DefaultBrowser::Chromium(exe) => exe,
-        _ => crate::meta_auth::edge_path()?,
+        _ => return Err(needs_chromium_rift()),
     };
     // Siempre invisible primero (12 s); si no, ventana visible.
     crate::meta_auth::note("rift", "sesión: intento invisible");
@@ -995,6 +1085,24 @@ pub fn login_interactive(
     };
     let profile = web_profile();
     std::fs::create_dir_all(&profile).ok();
+    match crate::browser::detect() {
+        crate::browser::DefaultBrowser::Chromium(exe) => {
+            orders_chromium(&exe, port, &profile, progress)
+        }
+        crate::browser::DefaultBrowser::Firefox(exe) => {
+            orders_firefox(&exe, port, &profile, progress)
+        }
+        crate::browser::DefaultBrowser::Other => Err(needs_supported_browser()),
+    }
+}
+
+/// Ruta CDP: Chrome, Chromium, Edge, Brave…
+fn orders_chromium(
+    exe: &str,
+    port: u16,
+    profile: &std::path::Path,
+    progress: &dyn Fn(Vec<(String, String, String)>),
+) -> Result<Vec<(String, String, String)>, String> {
     // Limpia cachés de disco (conserva cookies/sesión): cuerpos siempre frescos.
     for d in [
         "Default/Cache",
@@ -1006,13 +1114,9 @@ pub fn login_interactive(
     ] {
         std::fs::remove_dir_all(profile.join(d)).ok();
     }
-    let exe = match crate::browser::detect() {
-        crate::browser::DefaultBrowser::Chromium(exe) => exe,
-        _ => crate::meta_auth::edge_path()?,
-    };
     // 1) Invisible: si la sesión vale, sin ventana.
     if let Ok(mut headless) =
-        crate::browser::launch_chromium_headless(&exe, port, &profile, ORDERS_URL)
+        crate::browser::launch_chromium_headless(exe, port, profile, ORDERS_URL)
     {
         if headless_listed(port) {
             crate::meta_auth::note("pedidos", "sesión válida, invisible");
@@ -1025,10 +1129,149 @@ pub fn login_interactive(
         std::thread::sleep(Duration::from_secs(2));
     }
     // 2) Visible para loguearse.
-    let mut child = crate::browser::launch_chromium(&exe, port, &profile, ORDERS_URL)
+    let mut child = crate::browser::launch_chromium(exe, port, profile, ORDERS_URL)
         .map_err(|e| format!("No se pudo abrir el navegador: {e}"))?;
     let r = capture_orders(port, child.id(), progress);
     let _ = child.kill();
     std::thread::sleep(Duration::from_secs(1));
     r
+}
+
+/// Ruta BiDi: Firefox.
+fn orders_firefox(
+    exe: &str,
+    port: u16,
+    profile: &std::path::Path,
+    progress: &dyn Fn(Vec<(String, String, String)>),
+) -> Result<Vec<(String, String, String)>, String> {
+    // 1) Invisible: si la sesión ya vale, no molesta con una ventana.
+    crate::meta_auth::note("pedidos", "Firefox: intento invisible");
+    let headless_deadline = Instant::now() + Duration::from_secs(20);
+    if let Ok(mut child) =
+        crate::browser::launch_firefox_url(exe, port, profile, ORDERS_URL, true)
+    {
+        if let Ok(mut bidi) = crate::browser::Bidi::connect(port, headless_deadline) {
+            bidi.set_deadline(headless_deadline);
+            if orders_ready_bidi(&mut bidi, headless_deadline) {
+                // La sesión ya vale: dejar que la captura termine sin prisa.
+                let capture_deadline = Instant::now() + Duration::from_secs(900);
+                let r = capture_orders_bidi(&mut bidi, 0, progress, capture_deadline);
+                bidi.close();
+                let _ = child.kill();
+                let _ = child.wait();
+                if matches!(&r, Ok(v) if !v.is_empty()) {
+                    return r;
+                }
+            } else {
+                bidi.close();
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    // 2) Visible para loguearse.
+    crate::meta_auth::note("pedidos", "Firefox: ventana visible para login");
+    let mut child = crate::browser::launch_firefox_url(exe, port, profile, ORDERS_URL, false)
+        .map_err(|e| format!("No se pudo abrir Firefox: {e}"))?;
+    crate::browser::center_window(child.id());
+    let connect_deadline = Instant::now() + Duration::from_secs(60);
+    let mut bidi = match crate::browser::Bidi::connect(port, connect_deadline) {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e);
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(900);
+    bidi.set_deadline(deadline);
+    bidi.navigate(ORDERS_URL).ok();
+    if !orders_ready_bidi(&mut bidi, deadline) {
+        bidi.close();
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("sin login en pedidos".into());
+    }
+    let r = capture_orders_bidi(&mut bidi, child.id(), progress, deadline);
+    bidi.close();
+    let _ = child.kill();
+    let _ = child.wait();
+    std::thread::sleep(Duration::from_secs(1));
+    r
+}
+
+/// ¿La página de pedidos ya está visible (login hecho)?
+fn orders_ready_bidi(bidi: &mut crate::browser::Bidi, deadline: Instant) -> bool {
+    loop {
+        if Instant::now() > deadline {
+            return false;
+        }
+        let t = match bidi.eval("document.body.innerText.slice(0,2000)") {
+            Ok(v) => v.as_str().unwrap_or("").to_string(),
+            // Un error real (ventana cerrada, sesión perdida) no se reintenta.
+            Err(_) => return false,
+        };
+        if t.contains("N.º de pedido") || t.contains("Comprado") || t.contains("Order #") {
+            return true;
+        }
+        // Sin depender del idioma: si el DOM ya contiene pedidos, está listo.
+        let dom = bidi.eval_string(DOM_JS);
+        if dom.starts_with('[') && dom != "[]" {
+            return true;
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+}
+
+/// Captura por BiDi: mismo DOM y autoscroll que la ruta CDP, sin eventos de red.
+fn capture_orders_bidi(
+    bidi: &mut crate::browser::Bidi,
+    pid: u32,
+    progress: &dyn Fn(Vec<(String, String, String)>),
+    deadline: Instant,
+) -> Result<Vec<(String, String, String)>, String> {
+    bidi.set_deadline(deadline);
+    crate::meta_auth::note("pedidos", "Firefox: lista visible, capturando");
+    if pid != 0 {
+        hide_pid(pid);
+    }
+    let mut out: Vec<(String, String, String)> = vec![];
+    let mut sent = 0usize;
+    let mut eval = |expr: &str| bidi.eval_string(expr);
+    dom_extract_with(&mut eval, &mut out);
+    emit(&out, &mut sent, progress);
+    let mut quiet = 0u32;
+    for i in 0..150 {
+        if Instant::now() > deadline {
+            break;
+        }
+        let before = out.len();
+        for k in 1..=5 {
+            eval(&format!(
+                "window.scrollTo(0, document.body.scrollHeight*{k}/5)"
+            ));
+            std::thread::sleep(Duration::from_millis(700));
+        }
+        if i % 3 == 2 {
+            dom_extract_with(&mut eval, &mut out);
+        }
+        emit(&out, &mut sent, progress);
+        if out.len() == before {
+            quiet += 1;
+        } else {
+            quiet = 0;
+        }
+        if quiet >= 5 {
+            break;
+        }
+    }
+    dom_extract_with(&mut eval, &mut out);
+    emit(&out, &mut sent, progress);
+    save_bundles_file(&take_bundles());
+    crate::meta_auth::note(
+        "pedidos",
+        &format!("resumen Firefox: juegos={}", out.len()),
+    );
+    Ok(out)
 }

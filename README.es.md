@@ -135,6 +135,8 @@ aparece en la cabecera el botón parpadeante "Error 500, pulsa aquí para bypass
 Importa los juegos desde el historial de compras (un login en el navegador y luego
 automático — la biblioteca se llena progresivamente). Solo lista juegos completos:
 sin DLCs, sin bundles ni reembolsos; los títulos Rift llevan etiqueta verde PCVR.
+La importación funciona con navegadores Chromium (CDP) y con Firefox (WebDriver
+BiDi): primero lo intenta sin ventana y, si hace falta iniciar sesión, abre una.
 
 ### Descargas incompletas en juegos grandes
 
