@@ -3,6 +3,12 @@
 use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, OnceLock,
+};
+
+use crate::lock::lock;
 
 pub fn base_dir() -> PathBuf {
     std::env::current_exe()
@@ -181,19 +187,105 @@ pub fn covers_dir() -> PathBuf {
     cache_root().join("covers_v2")
 }
 
-fn conn() -> rusqlite::Result<Connection> {
-    std::fs::create_dir_all(app_dir()).ok();
-    let db = app_dir().join("data.db");
-    let cx = Connection::open(&db)?;
+/// Número máximo de conexiones inactivas que se conservan para reutilizar.
+const MAX_IDLE: usize = 8;
+
+/// Pool mínimo de conexiones SQLite.
+///
+/// Abrir una conexión por operación repetía el handshake, los PRAGMA y la
+/// validación del esquema. Aquí se reciclan entre llamadas (WAL permite
+/// lectores concurrentes) y el esquema se migra una sola vez por proceso.
+struct Pool {
+    db: PathBuf,
+    idle: Mutex<Vec<Connection>>,
+    ready: AtomicBool,
+    init: Mutex<()>,
+}
+
+impl Pool {
+    fn new(db: PathBuf) -> Self {
+        if let Some(dir) = db.parent() {
+            std::fs::create_dir_all(dir).ok();
+        }
+        Self {
+            db,
+            idle: Mutex::new(Vec::new()),
+            ready: AtomicBool::new(false),
+            init: Mutex::new(()),
+        }
+    }
+
+    fn checkout(&self) -> rusqlite::Result<PooledConnection<'_>> {
+        let cx = match lock(&self.idle).pop() {
+            Some(cx) => cx,
+            None => open_connection(&self.db)?,
+        };
+        self.migrate(&cx)?;
+        Ok(PooledConnection {
+            pool: self,
+            conn: Some(cx),
+        })
+    }
+
+    /// Crea/actualiza el esquema una sola vez; el resto de conexiones ya lo ven.
+    fn migrate(&self, cx: &Connection) -> rusqlite::Result<()> {
+        if self.ready.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let _guard = lock(&self.init);
+        if !self.ready.load(Ordering::Acquire) {
+            init_schema(cx)?;
+            self.ready.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+}
+
+/// Conexión prestada por el pool; la devuelve al soltarse.
+struct PooledConnection<'a> {
+    pool: &'a Pool,
+    conn: Option<Connection>,
+}
+
+impl std::ops::Deref for PooledConnection<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        // INVARIANTE: `conn` solo se vacía en `Drop`.
+        self.conn.as_ref().expect("conexión activa")
+    }
+}
+
+impl std::ops::DerefMut for PooledConnection<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        self.conn.as_mut().expect("conexión activa")
+    }
+}
+
+impl Drop for PooledConnection<'_> {
+    fn drop(&mut self) {
+        let Some(cx) = self.conn.take() else { return };
+        let mut idle = lock(&self.pool.idle);
+        if idle.len() < MAX_IDLE {
+            idle.push(cx);
+        }
+    }
+}
+
+fn open_connection(db: &std::path::Path) -> rusqlite::Result<Connection> {
+    let cx = Connection::open(db)?;
     {
-        use std::sync::OnceLock;
         static SECURED: OnceLock<()> = OnceLock::new();
-        SECURED.get_or_init(|| secure_file(&db));
+        SECURED.get_or_init(|| secure_file(db));
     }
     // Mejor esfuerzo: una BD de solo lectura debe seguir siendo legible.
     let _ = cx.busy_timeout(std::time::Duration::from_secs(5));
     let _: rusqlite::Result<String> = cx.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0));
     let _ = cx.pragma_update(None, "synchronous", "NORMAL");
+    Ok(cx)
+}
+
+fn init_schema(cx: &Connection) -> rusqlite::Result<()> {
     cx.execute_batch(
         "CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
          CREATE TABLE IF NOT EXISTS library(
@@ -228,7 +320,16 @@ fn conn() -> rusqlite::Result<Connection> {
             cx.execute_batch(ddl)?;
         }
     }
-    Ok(cx)
+    Ok(())
+}
+
+fn pool() -> &'static Pool {
+    static POOL: OnceLock<Pool> = OnceLock::new();
+    POOL.get_or_init(|| Pool::new(app_dir().join("data.db")))
+}
+
+fn conn() -> rusqlite::Result<PooledConnection<'static>> {
+    pool().checkout()
 }
 
 pub fn get_setting(key: &str) -> String {
@@ -433,5 +534,44 @@ pub fn library_remove(app_id: &str) {
 pub fn library_clear() {
     if let Ok(cx) = conn() {
         cx.execute("DELETE FROM library", []).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pool_recycles_connections() {
+        let dir = std::env::temp_dir().join(format!("qd-pool-{}", std::process::id()));
+        let pool = Pool::new(dir.join("pool.db"));
+
+        let cx = pool.checkout().expect("conexión");
+        let one: i64 = cx
+            .query_row("SELECT 1", [], |r| r.get(0))
+            .expect("consulta");
+        drop(cx);
+
+        assert_eq!(one, 1);
+        assert_eq!(lock(&pool.idle).len(), 1, "la conexión debe volver al pool");
+        drop(pool);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn batch_upsert_marks_owned() {
+        let id = format!("test-pool-{}", std::process::id());
+        library_add_batch(&[Game {
+            id: id.clone(),
+            name: "Test Pool".to_string(),
+            ..Game::default()
+        }]);
+        library_set_owned_batch(std::slice::from_ref(&id), true);
+        let row = library_all().into_iter().find(|g| g.id == id);
+        library_remove(&id);
+        assert!(
+            row.is_some_and(|g| g.owned),
+            "la fila de prueba debe existir y estar owned"
+        );
     }
 }
