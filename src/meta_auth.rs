@@ -30,11 +30,11 @@ fn store_path() -> std::path::PathBuf {
 }
 
 fn log_path() -> std::path::PathBuf {
-    crate::store::app_dir().join("meta.log")
+    crate::store::state_root().join("meta.log")
 }
 
 fn exe_log_path() -> std::path::PathBuf {
-    crate::store::base_dir().join("qd.log")
+    crate::store::state_root().join("qd.log")
 }
 
 pub fn log(step: &str, status: &str, code: &str) {
@@ -65,7 +65,10 @@ fn append_line(path: &std::path::Path, line: &str) -> bool {
         .create(true)
         .append(true)
         .open(path)
-        .and_then(|mut f| f.write_all(line.as_bytes()))
+        .and_then(|mut f| {
+            crate::store::secure_file(path);
+            f.write_all(line.as_bytes())
+        })
         .is_ok()
 }
 
@@ -122,6 +125,7 @@ fn m(lang: &str, es: &str, en: &str) -> String {
     if lang == "en" { en.into() } else { es.into() }
 }
 
+#[cfg(windows)]
 pub(crate) fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
     use windows::Win32::Foundation::{HLOCAL, LocalFree};
     use windows::Win32::Security::Cryptography::{
@@ -152,27 +156,174 @@ pub(crate) fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// En Unix no hay DPAPI: si el llavero no está disponible, los tokens se
+/// guardan tal cual y `meta.bin` se protege con permisos 0600.
+#[cfg(not(windows))]
+pub(crate) fn dpapi(data: &[u8], _protect: bool) -> Result<Vec<u8>, String> {
+    Ok(data.to_vec())
+}
+
+// --- Llavero del sistema (Linux / Secret Service) ---
+
+#[cfg(target_os = "linux")]
+mod keyring_store {
+    use keyring::Entry;
+
+    #[cfg(not(test))]
+    const SERVICE: &str = "quest-downloader";
+    #[cfg(not(test))]
+    const USER: &str = "meta-account";
+    // Bajo `cargo test` se usa una entrada aparte para no tocar tokens reales.
+    #[cfg(test)]
+    const SERVICE: &str = "quest-downloader-test";
+    #[cfg(test)]
+    const USER: &str = "tokens";
+
+    fn entry() -> keyring::Result<Entry> {
+        Entry::new(SERVICE, USER)
+    }
+
+    pub fn save(secret: &str) -> bool {
+        entry().and_then(|e| e.set_password(secret)).is_ok()
+    }
+
+    pub fn load() -> Option<String> {
+        entry().ok()?.get_password().ok()
+    }
+
+    pub fn delete() {
+        if let Ok(e) = entry() {
+            let _ = e.delete_credential();
+        }
+    }
+
+    /// Autodiagnóstico con una entrada aparte (no toca los tokens reales).
+    pub fn probe() -> bool {
+        const P_SERVICE: &str = "quest-downloader-probe";
+        const P_USER: &str = "self-test";
+        const SECRET: &str = r#"{"probe":true}"#;
+        let Ok(e) = Entry::new(P_SERVICE, P_USER) else {
+            return false;
+        };
+        let saved = e.set_password(SECRET).is_ok();
+        let read = e.get_password().ok().as_deref() == Some(SECRET);
+        let _ = e.delete_credential();
+        saved && read
+    }
+}
+
+/// `0` = desconocido, `1` = vinculado, `2` = sin vincular.
+#[cfg(target_os = "linux")]
+static LINKED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(target_os = "linux")]
+fn mark_linked(linked: bool) {
+    use std::sync::atomic::Ordering;
+    LINKED.store(if linked { 1 } else { 2 }, Ordering::Relaxed);
+}
+
 pub fn save_tokens(tokens: &serde_json::Value) -> Result<(), String> {
     let raw = serde_json::to_vec(tokens).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(json) = std::str::from_utf8(&raw) {
+            if keyring_store::save(json) {
+                std::fs::remove_file(store_path()).ok();
+                mark_linked(true);
+                return Ok(());
+            }
+        }
+    }
     let enc = dpapi(&raw, true)?;
+    #[cfg(target_os = "linux")]
+    note("keyring", "llavero no disponible: tokens en data/meta.bin (0600)");
     if let Some(p) = store_path().parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
-    std::fs::write(store_path(), enc).map_err(|e| e.to_string())
+    std::fs::write(store_path(), enc).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(store_path(), std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    mark_linked(true);
+    Ok(())
 }
 
 pub fn load_tokens() -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(raw) = keyring_store::load() {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                mark_linked(true);
+                return Ok(v);
+            }
+        }
+    }
     let enc = std::fs::read(store_path()).map_err(|_| "Sin vincular".to_string())?;
     let raw = dpapi(&enc, false)?;
-    serde_json::from_slice(&raw).map_err(|e| e.to_string())
+    let value: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+    // Migración transparente: fichero antiguo -> llavero del sistema.
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(json) = std::str::from_utf8(&raw) {
+            if keyring_store::save(json) {
+                std::fs::remove_file(store_path()).ok();
+                note("keyring", "tokens migrados al llavero del sistema");
+            }
+        }
+        mark_linked(true);
+    }
+    Ok(value)
 }
 
 pub fn forget() {
+    #[cfg(target_os = "linux")]
+    {
+        keyring_store::delete();
+        mark_linked(false);
+    }
     std::fs::remove_file(store_path()).ok();
 }
 
 pub fn is_linked() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::sync::atomic::Ordering;
+        match LINKED.load(Ordering::Relaxed) {
+            1 => return true,
+            2 => return false,
+            _ => {}
+        }
+        let in_keyring = keyring_store::load()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .is_some();
+        let linked = in_keyring || store_path().exists();
+        mark_linked(linked);
+        return linked;
+    }
+    #[cfg(not(target_os = "linux"))]
     store_path().exists()
+}
+
+/// Estado del llavero para `--probe-keyring` (sin exponer secretos).
+pub fn keyring_probe() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        let in_keyring = keyring_store::load().is_some();
+        format!(
+            "service_file={} entry={} roundtrip={}",
+            store_path().exists(),
+            in_keyring,
+            keyring_store::probe()
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        "not-linux".to_string()
+    }
 }
 
 pub fn profile_token() -> Result<String, String> {
@@ -721,6 +872,7 @@ fn free_port() -> std::io::Result<u16> {
     Ok(s.local_addr()?.port())
 }
 
+#[cfg(windows)]
 pub(crate) fn edge_path() -> Result<String, String> {
     for p in [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -736,6 +888,19 @@ pub(crate) fn edge_path() -> Result<String, String> {
         "Install Microsoft Edge to link the account.",
     )
     .into())
+}
+
+/// Navegador de reserva para reintentar el login (Chromium/CDP).
+#[cfg(not(windows))]
+pub(crate) fn edge_path() -> Result<String, String> {
+    crate::browser::chromium_path().ok_or_else(|| {
+        m(
+            &crate::cur_lang(),
+            "Instala Chrome, Chromium o Edge para vincular la cuenta.",
+            "Install Chrome, Chromium or Edge to link the account.",
+        )
+        .into()
+    })
 }
 
 // Cliente websocket mínimo (solo texto) para las DevTools de Edge.
@@ -1127,4 +1292,41 @@ pub fn sign_in() -> Result<String, String> {
     // La biblioteca puede dar 500 en algunas cuentas; no bloquea el vinculado.
     let alias = fetch_library(profile_token).map(|(a, _, _)| a).unwrap_or_default();
     Ok(alias)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    /// Verifica el camino activo (llavero si está disponible, si no fichero)
+    /// usando una entrada de prueba, sin tocar tokens reales.
+    ///
+    /// `cargo test keyring_roundtrip -- --ignored --test-threads=1`
+    #[test]
+    #[ignore = "necesita una sesión con Secret Service (o prueba la reserva sin D-Bus)"]
+    fn keyring_roundtrip() {
+        let value = serde_json::json!({"profile": "qd-probe-token", "probe": true});
+        save_tokens(&value).expect("guardar tokens");
+        let used_keyring = !store_path().exists();
+        if used_keyring {
+            assert!(
+                keyring_store::load().is_some(),
+                "el llavero debe contener la entrada"
+            );
+        } else {
+            assert!(store_path().exists(), "la reserva debe crear meta.bin");
+        }
+
+        let loaded = load_tokens().expect("cargar tokens");
+        assert_eq!(loaded["profile"], "qd-probe-token");
+        assert!(is_linked());
+
+        forget();
+        assert!(!is_linked());
+        assert!(!store_path().exists());
+        assert!(
+            keyring_store::load().is_none(),
+            "forget debe borrar la entrada del llavero"
+        );
+    }
 }

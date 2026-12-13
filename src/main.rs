@@ -1104,18 +1104,69 @@ fn setup_fonts(ctx: &egui::Context) {
     }
 }
 
-fn open_url(url: &str) {
-    std::process::Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", url])
-        .spawn()
-        .ok();
+/// Lanza un proceso sin bloquear y sin dejar zombis (espera en un hilo).
+fn spawn_detached(mut cmd: std::process::Command) -> bool {
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match cmd.spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(_) => false,
+    }
 }
 
+#[cfg(windows)]
+fn open_url(url: &str) {
+    let mut cmd = std::process::Command::new("rundll32");
+    cmd.args(["url.dll,FileProtocolHandler", url]);
+    spawn_detached(cmd);
+}
+
+#[cfg(not(windows))]
+fn open_url(url: &str) {
+    for (prog, args) in [("xdg-open", vec![]), ("gio", vec!["open"])] {
+        let mut cmd = std::process::Command::new(prog);
+        cmd.args(args).arg(url);
+        if spawn_detached(cmd) {
+            return;
+        }
+    }
+    // $BROWSER como último recurso (admite "prog arg...").
+    if let Some(list) = std::env::var_os("BROWSER") {
+        let list = list.to_string_lossy().into_owned();
+        for entry in list.split(':') {
+            let mut parts = entry.split_whitespace();
+            let Some(prog) = parts.next() else { continue };
+            let mut cmd = std::process::Command::new(prog);
+            cmd.args(parts).arg(url);
+            if spawn_detached(cmd) {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
 fn open_folder(path: &std::path::Path) {
-    std::process::Command::new("explorer")
-        .arg(path)
-        .spawn()
-        .ok();
+    let mut cmd = std::process::Command::new("explorer");
+    cmd.arg(path);
+    spawn_detached(cmd);
+}
+
+#[cfg(not(windows))]
+fn open_folder(path: &std::path::Path) {
+    for (prog, args) in [("xdg-open", vec![]), ("gio", vec!["open"])] {
+        let mut cmd = std::process::Command::new(prog);
+        cmd.args(args).arg(path);
+        if spawn_detached(cmd) {
+            return;
+        }
+    }
 }
 
 fn card_hit_rects(card: egui::Rect) -> (egui::Rect, egui::Rect) {
@@ -1132,6 +1183,7 @@ fn card_hit_rects(card: egui::Rect) -> (egui::Rect, egui::Rect) {
     (web, dl)
 }
 
+#[cfg(windows)]
 fn sys_lang() -> String {
     let mut buf = [0u16; 85];
     let n = unsafe {
@@ -1141,6 +1193,22 @@ fn sys_lang() -> String {
         let s = String::from_utf16_lossy(&buf[..(n as usize - 1).min(buf.len())]);
         if s.to_lowercase().starts_with("es") {
             return "es".into();
+        }
+    }
+    "en".into()
+}
+
+#[cfg(not(windows))]
+fn sys_lang() -> String {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(v) = std::env::var(key) {
+            if !v.is_empty() {
+                return if v.to_lowercase().starts_with("es") {
+                    "es".into()
+                } else {
+                    "en".into()
+                };
+            }
         }
     }
     "en".into()
@@ -2618,6 +2686,14 @@ fn main() -> eframe::Result<()> {
             crate::browser::DefaultBrowser::Other => println!("PROBE Other"),
         }
         println!("PROBE base {}", crate::store::portable_base().display());
+        println!("PROBE data {}", crate::store::app_dir().display());
+        println!("PROBE cache {}", crate::store::covers_dir().display());
+        println!("PROBE state {}", crate::store::state_root().display());
+        println!("PROBE downloads {}", crate::store::download_dir().display());
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--probe-keyring") {
+        println!("PROBE keyring {}", crate::meta_auth::keyring_probe());
         return Ok(());
     }
     if std::env::args().any(|a| a == "--probe-server") {
@@ -3117,6 +3193,8 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([1100.0, 700.0])
             .with_min_inner_size([760.0, 540.0])
             .with_title("Quest Downloader - QD")
+            // Linux/Wayland: asocia la ventana con qd.desktop (icono/taskbar).
+            .with_app_id("qd")
             .with_icon(load_icon()),
         ..Default::default()
     };

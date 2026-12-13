@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Quest Downloader
+GenericName=Meta Quest Library Manager
+Comment=Browse your Meta Quest library and download your games
+Exec=qd
+Icon=qd
+Terminal=false
+Categories=Utility;FileTools;
+Keywords=Quest;Oculus;Meta;VR;Downloader;
+StartupNotify=true
+StartupWMClass=qd

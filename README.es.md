@@ -69,6 +69,44 @@ cargo build --release
 El binario queda en `target\release\QD.exe`. El icono sale de `assets/icon.ico`
 (incrustado al compilar).
 
+### Linux
+
+Linux usa el mismo código; las APIs exclusivas de Windows (DPAPI, detección del
+navegador por registro, ventanas incrustadas) se omiten al compilar y se
+sustituyen por equivalentes portables:
+
+- el navegador por defecto sale de `$BROWSER` o se detecta en `$PATH`
+  (Chromium, Chrome, Brave, Edge, Vivaldi o Firefox);
+- los enlaces y carpetas se abren con `xdg-open` (con reserva
+  `gio open`/`$BROWSER`);
+- los tokens se guardan en el llavero del sistema (Secret Service: GNOME
+  Keyring/KWallet) si está disponible; si no, se usa `data/meta.bin` con
+  permisos `0600`. El directorio de datos es `0700` y la base de datos `0600`;
+- los datos van junto al binario si se puede escribir; si no, en
+  `$XDG_DATA_HOME/QD` (o `~/.local/share/QD`), con las portadas en
+  `$XDG_CACHE_HOME/QD`, los logs en `$XDG_STATE_HOME/QD` y las descargas en
+  `~/Downloads/QD`.
+
+Comprueba si el llavero funciona con:
+
+```sh
+./target/release/QD --probe-keyring
+```
+
+Requisitos: Rust estable, sesión X11/Wayland y drivers OpenGL. Después:
+
+```sh
+cargo build --release
+```
+
+El binario queda en `target/release/QD`. Para instalarlo con entrada de menú e
+icono:
+
+```sh
+sudo make install          # /usr/local/bin/qd
+sudo make uninstall
+```
+
 ## Estructura
 
 ```text

@@ -67,6 +67,44 @@ cargo build --release
 The binary lands at `target\release\QD.exe`. The application icon comes from
 `assets/icon.ico` (embedded at compile time).
 
+### Linux
+
+Linux uses the same source tree; the Windows-only APIs (DPAPI, registry browser
+detection, window embedding) are compiled out and replaced by portable
+equivalents:
+
+- default browser is taken from `$BROWSER` or detected in `$PATH` (Chromium,
+  Chrome, Brave, Edge, Vivaldi or Firefox);
+- links and folders open with `xdg-open` (falling back to `gio open`/`$BROWSER`);
+- account tokens are stored in the system keyring (Secret Service: GNOME
+  Keyring/KWallet) when available; otherwise they fall back to `data/meta.bin`
+  with `0600` permissions. The data directory is `0700` and the database `0600`;
+- data goes next to the binary when writable, otherwise to
+  `$XDG_DATA_HOME/QD` (or `~/.local/share/QD`), with covers in
+  `$XDG_CACHE_HOME/QD`, logs in `$XDG_STATE_HOME/QD` and downloads in
+  `~/Downloads/QD`.
+
+Check whether the keyring is working with:
+
+```sh
+./target/release/QD --probe-keyring
+```
+
+Requirements: stable Rust, a working X11/Wayland session and OpenGL drivers.
+Then:
+
+```sh
+cargo build --release
+```
+
+The binary lands at `target/release/QD`. To install it system-wide with a
+desktop entry and icon:
+
+```sh
+sudo make install          # /usr/local/bin/qd
+sudo make uninstall
+```
+
 ## Project layout
 
 ```text

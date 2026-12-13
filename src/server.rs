@@ -56,20 +56,35 @@ fn safe(name: &str) -> String {
     }
 }
 
+fn random_token() -> Option<String> {
+    let mut buf = [0u8; 16];
+    #[cfg(windows)]
+    {
+        use windows::Win32::Security::Cryptography::BCryptGenRandom;
+        use windows::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG;
+        unsafe {
+            if BCryptGenRandom(None, &mut buf, BCRYPT_USE_SYSTEM_PREFERRED_RNG).is_err() {
+                return None;
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        let mut f = std::fs::File::open("/dev/urandom").ok()?;
+        f.read_exact(&mut buf).ok()?;
+    }
+    Some(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn token() -> String {
     let old = crate::store::get_setting("srv_token");
     if !old.trim().is_empty() {
         return old;
     }
-    let mut buf = [0u8; 16];
-    unsafe {
-        use windows::Win32::Security::Cryptography::BCryptGenRandom;
-        use windows::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG;
-        if BCryptGenRandom(None, &mut buf, BCRYPT_USE_SYSTEM_PREFERRED_RNG).is_ok() {
-            let t: String = buf.iter().map(|b| format!("{b:02x}")).collect();
-            crate::store::set_setting("srv_token", &t);
-            return t;
-        }
+    if let Some(t) = random_token() {
+        crate::store::set_setting("srv_token", &t);
+        return t;
     }
     let t = format!(
         "{:x}{:x}",

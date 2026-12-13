@@ -12,6 +12,7 @@ use crate::meta_auth::{wait_callback, Ws};
 
 /// Centra la ventana principal del pid (1100x750): el login no queda
 /// escondido en un borde. Best-effort con reintentos.
+#[cfg(windows)]
 pub(crate) fn center_window(pid: u32) {
     use windows::Win32::Foundation::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
@@ -56,12 +57,17 @@ pub(crate) fn center_window(pid: u32) {
     }
 }
 
+/// En Linux/macOS no movemos ventanas de otros procesos: no-op.
+#[cfg(not(windows))]
+pub(crate) fn center_window(_pid: u32) {}
+
 pub enum DefaultBrowser {
     Chromium(String),
     Firefox(String),
     Other,
 }
 
+#[cfg(windows)]
 fn reg_sz(hive: windows::Win32::System::Registry::HKEY, subkey: &str, value: Option<&str>) -> Option<String> {
     use windows::Win32::System::Registry::*;
     use windows::core::PCWSTR;
@@ -110,6 +116,7 @@ fn reg_sz(hive: windows::Win32::System::Registry::HKEY, subkey: &str, value: Opt
     }
 }
 
+#[cfg(windows)]
 fn exe_of(cmd: &str) -> Option<String> {
     let t = cmd.trim();
     if t.is_empty() {
@@ -123,10 +130,12 @@ fn exe_of(cmd: &str) -> Option<String> {
         .map(|i| t[..i + 4].trim_matches('"').to_string())
 }
 
+#[cfg(windows)]
 fn exists(p: &str) -> bool {
     !p.is_empty() && std::path::Path::new(p).exists()
 }
 
+#[cfg(windows)]
 fn find_firefox() -> Option<String> {
     [
         r"C:\Program Files\Mozilla Firefox\firefox.exe",
@@ -137,6 +146,7 @@ fn find_firefox() -> Option<String> {
     .map(|s| s.to_string())
 }
 
+#[cfg(windows)]
 fn find_chromium() -> Option<String> {
     [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -147,6 +157,7 @@ fn find_chromium() -> Option<String> {
     .map(|s| s.to_string())
 }
 
+#[cfg(windows)]
 pub fn detect() -> DefaultBrowser {
     use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER};
     if let Some(prog) = reg_sz(
@@ -192,6 +203,72 @@ pub fn detect() -> DefaultBrowser {
         return DefaultBrowser::Chromium(exe);
     }
     if let Some(exe) = find_firefox() {
+        return DefaultBrowser::Firefox(exe);
+    }
+    DefaultBrowser::Other
+}
+
+/// Busca un ejecutable en `$PATH`.
+#[cfg(not(windows))]
+fn which(name: &str) -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+        .map(|p| p.display().to_string())
+}
+
+#[cfg(not(windows))]
+fn first_path(candidates: &[&str]) -> Option<String> {
+    candidates.iter().find_map(|name| which(name))
+}
+
+/// Chromium (o compatible) instalado, para el flujo CDP.
+#[cfg(not(windows))]
+pub(crate) fn chromium_path() -> Option<String> {
+    first_path(&[
+        "google-chrome-stable",
+        "google-chrome",
+        "chromium",
+        "chromium-browser",
+        "brave-browser",
+        "microsoft-edge-stable",
+        "microsoft-edge",
+        "vivaldi-stable",
+        "vivaldi",
+    ])
+}
+
+#[cfg(not(windows))]
+pub fn detect() -> DefaultBrowser {
+    // 1) $BROWSER tiene prioridad (lista separada por ':').
+    if let Some(list) = std::env::var_os("BROWSER") {
+        let list = list.to_string_lossy().into_owned();
+        for entry in list.split(':') {
+            let exe = entry.split_whitespace().next().unwrap_or("");
+            if exe.is_empty() {
+                continue;
+            }
+            let found = if exe.contains('/') {
+                std::path::Path::new(exe).is_file().then(|| exe.to_string())
+            } else {
+                which(exe)
+            };
+            if let Some(exe) = found {
+                let low = exe.to_lowercase();
+                if low.contains("firefox") {
+                    return DefaultBrowser::Firefox(exe);
+                }
+                return DefaultBrowser::Chromium(exe);
+            }
+        }
+    }
+    // 2) Chromium y derivados → flujo CDP.
+    if let Some(exe) = chromium_path() {
+        return DefaultBrowser::Chromium(exe);
+    }
+    // 3) Firefox → WebDriver BiDi.
+    if let Some(exe) = which("firefox") {
         return DefaultBrowser::Firefox(exe);
     }
     DefaultBrowser::Other

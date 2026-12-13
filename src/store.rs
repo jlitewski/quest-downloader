@@ -23,35 +23,145 @@ fn writable(dir: &PathBuf) -> bool {
     true
 }
 
-fn user_base() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
+/// Restringe un directorio a `0700` (Unix). En Windows no hace nada.
+pub(crate) fn secure_dir(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// Restringe un fichero a `0600` (Unix). En Windows no hace nada.
+pub(crate) fn secure_file(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
+}
+
+/// `$VAR` si existe; si no, `$HOME/<fallback>`.
+fn xdg_dir(var: &str, fallback: &str) -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    home_dir().map(|h| h.join(fallback))
+}
+
+fn user_base() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(dir).join("QD");
+    }
+    // Linux/macOS: XDG data dir o ~/.local/share.
+    xdg_dir("XDG_DATA_HOME", ".local/share")
         .unwrap_or_else(|| base_dir())
         .join("QD")
 }
 
 /// Junto al EXE si se puede escribir; si no (p. ej. `C:\Program Files`),
-/// en `%LOCALAPPDATA%\QD`.
+/// en `%LOCALAPPDATA%\QD` o `$XDG_DATA_HOME/QD`.
 pub fn portable_base() -> PathBuf {
     use std::sync::OnceLock;
     static BASE: OnceLock<PathBuf> = OnceLock::new();
     BASE.get_or_init(|| {
         let exe = base_dir();
-        if writable(&exe.join("data")) && writable(&exe.join("Downloads")) {
+        let base = if writable(&exe.join("data")) && writable(&exe.join("Downloads")) {
             exe
         } else {
             user_base()
-        }
+        };
+        // El directorio de datos guarda tokens, base de datos y perfil web.
+        std::fs::create_dir_all(base.join("data")).ok();
+        secure_dir(&base.join("data"));
+        base
     })
     .clone()
+}
+
+/// `true` si los datos viven junto al ejecutable en vez de en XDG.
+pub fn is_portable() -> bool {
+    portable_base() == base_dir()
 }
 
 pub fn app_dir() -> PathBuf {
     portable_base().join("data")
 }
 
+/// Caché regenerable (portadas). En modo portable sigue junto a los datos.
+pub fn cache_root() -> PathBuf {
+    if is_portable() || cfg!(windows) {
+        app_dir()
+    } else {
+        xdg_dir("XDG_CACHE_HOME", ".cache")
+            .map(|p| p.join("QD"))
+            .unwrap_or_else(app_dir)
+    }
+}
+
+/// Logs y estado no esencial.
+pub fn state_root() -> PathBuf {
+    if is_portable() || cfg!(windows) {
+        portable_base()
+    } else {
+        match xdg_dir("XDG_STATE_HOME", ".local/state") {
+            Some(dir) => {
+                let dir = dir.join("QD");
+                std::fs::create_dir_all(&dir).ok();
+                secure_dir(&dir);
+                dir
+            }
+            None => app_dir(),
+        }
+    }
+}
+
+/// Carpeta de descargas del usuario (`XDG_DOWNLOAD_DIR` o `~/Downloads`).
+fn xdg_download_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("XDG_DOWNLOAD_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    let cfg = xdg_dir("XDG_CONFIG_HOME", ".config")?.join("user-dirs.dirs");
+    let raw = std::fs::read_to_string(cfg).ok()?;
+    let home = home_dir()?;
+    for line in raw.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("XDG_DOWNLOAD_DIR=") else {
+            continue;
+        };
+        let val = rest.trim().trim_matches('"');
+        if val.is_empty() {
+            return None;
+        }
+        let expanded = val.replace("$HOME", &home.display().to_string());
+        let path = PathBuf::from(expanded);
+        if path.is_absolute() {
+            return Some(path);
+        }
+    }
+    let downloads = home.join("Downloads");
+    downloads.is_dir().then_some(downloads)
+}
+
 pub fn download_dir() -> PathBuf {
-    portable_base().join("Downloads")
+    if is_portable() || cfg!(windows) {
+        portable_base().join("Downloads")
+    } else {
+        match xdg_download_dir() {
+            Some(dir) => dir.join("QD"),
+            None => portable_base().join("Downloads"),
+        }
+    }
 }
 
 /// Renombra `datos/`→`data/` y `Descargas/`→`Downloads/` conservando el contenido.
@@ -68,12 +178,23 @@ pub fn migrate_dirs() {
 }
 
 pub fn covers_dir() -> PathBuf {
-    app_dir().join("covers_v2")
+    cache_root().join("covers_v2")
 }
 
 fn conn() -> rusqlite::Result<Connection> {
     std::fs::create_dir_all(app_dir()).ok();
-    let cx = Connection::open(app_dir().join("data.db"))?;
+    let db = app_dir().join("data.db");
+    let cx = Connection::open(&db)?;
+    {
+        use std::sync::OnceLock;
+        static SECURED: OnceLock<()> = OnceLock::new();
+        SECURED.get_or_init(|| secure_file(&db));
+    }
+    // Mejor esfuerzo: una BD de solo lectura debe seguir siendo legible.
+    let _ = cx.busy_timeout(std::time::Duration::from_secs(5));
+    let _: rusqlite::Result<String> =
+        cx.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0));
+    let _ = cx.pragma_update(None, "synchronous", "NORMAL");
     cx.execute_batch(
         "CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
          CREATE TABLE IF NOT EXISTS library(

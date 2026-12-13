@@ -6,7 +6,9 @@
 
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 use windows::Win32::Foundation::*;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const ORDERS_URL: &str =
@@ -323,6 +325,7 @@ fn fetch_pages(
 
 /// Ventana pequeña en la esquina (sin foco): debe seguir visible en pantalla,
 /// si no el sistema suspende la paginación.
+#[cfg(windows)]
 fn hide_pid(pid: u32) {
     struct Ctx {
         pid: u32,
@@ -365,6 +368,9 @@ fn hide_pid(pid: u32) {
         }
     }
 }
+
+#[cfg(not(windows))]
+fn hide_pid(_pid: u32) {}
 
 /// Bundles vistos en pedidos (para expandir a títulos individuales).
 static BUNDLES: std::sync::OnceLock<std::sync::Mutex<Vec<(String, String)>>> =
