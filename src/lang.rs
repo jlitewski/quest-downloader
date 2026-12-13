@@ -5,9 +5,7 @@ use crate::store;
 #[cfg(windows)]
 pub(crate) fn sys_lang() -> String {
     let mut buf = [0u16; 85];
-    let n = unsafe {
-        windows::Win32::Globalization::GetUserDefaultLocaleName(&mut buf)
-    };
+    let n = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut buf) };
     if n > 1 {
         let s = String::from_utf16_lossy(&buf[..(n as usize - 1).min(buf.len())]);
         if s.to_lowercase().starts_with("es") {
@@ -40,8 +38,7 @@ pub(crate) fn eff_lang() -> String {
     }
 }
 
-static CUR_LANG: std::sync::OnceLock<std::sync::Mutex<String>> =
-    std::sync::OnceLock::new();
+static CUR_LANG: std::sync::OnceLock<std::sync::Mutex<String>> = std::sync::OnceLock::new();
 
 pub fn cur_lang() -> String {
     CUR_LANG
@@ -150,6 +147,11 @@ pub(crate) fn tr(lang: &str, es: &str) -> String {
         "Juegos importados:" => "Games imported:",
         "Error al vincular" => "Link error",
         "Error importando" => "Import error",
+        "Error preparando la descarga" => "Error preparing the download",
+        "Error al descargar" => "Download error",
+        "Este juego no está en tu cuenta de Meta. Añádelo en la Meta Store antes de descargar." => "This game is not in your Meta account. Add it in the Meta Store before downloading.",
+        "Añádelo a tu cuenta de Meta (Abrir en la Store) para poder descargar." => "Add it to your Meta account (Open in Store) to download it.",
+        "Solo se guarda en QD. Para descargar, el juego debe estar en tu cuenta de Meta." => "Only saved in QD. To download, the game must be in your Meta account.",
         "Importar lista…" => "Import list…",
         "Busca juegos de la Meta Quest Store…" => "Search Meta Quest Store games…",
         "Buscar" => "Search",
@@ -346,4 +348,3 @@ pub(crate) fn lang_kind(name: &str) -> &'static str {
         "datos"
     }
 }
-

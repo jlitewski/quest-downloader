@@ -8,7 +8,9 @@ pub(crate) fn setup_fonts(ctx: &egui::Context) {
     for (name, file) in [("SegoeUI", "segoeui.ttf"), ("SegoeUI-Bold", "segoeuib.ttf")] {
         let p = std::path::Path::new(&windir).join("Fonts").join(file);
         if let Ok(bytes) = std::fs::read(p) {
-            fonts.font_data.insert(name.into(), egui::FontData::from_owned(bytes).into());
+            fonts
+                .font_data
+                .insert(name.into(), egui::FontData::from_owned(bytes).into());
         }
     }
     if fonts.font_data.contains_key("SegoeUI") {
@@ -127,8 +129,7 @@ pub(crate) fn load_ui_icon(
             }
         }
     }
-    let color =
-        egui::ColorImage::from_rgba_unmultiplied([w as usize, keep_h as usize], &buf);
+    let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, keep_h as usize], &buf);
     Some(ctx.load_texture(name, color, egui::TextureOptions::LINEAR))
 }
 
@@ -136,4 +137,3 @@ pub(crate) fn load_icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
         .unwrap_or_else(|_| egui::IconData::default())
 }
-

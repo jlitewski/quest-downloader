@@ -6,6 +6,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::lock::lock;
+
 #[cfg(windows)]
 use windows::Win32::Foundation::*;
 #[cfg(windows)]
@@ -55,6 +57,29 @@ mod tests {
         out
     }
 
+    /// `emit` debe mandar solo las fichas nuevas: reenviar la lista completa
+    /// en cada aviso hacía trabajo O(n²) en la UI.
+    #[test]
+    fn emit_sends_only_new_games() {
+        use std::cell::RefCell;
+        let out = vec![
+            ("1".to_string(), "A".to_string(), String::new()),
+            ("2".to_string(), "B".to_string(), String::new()),
+        ];
+        let got = RefCell::new(Vec::new());
+        let mut sent = 0usize;
+        let sink = |v: Vec<(String, String, String)>| got.borrow_mut().push(v);
+        emit(&out[..1], &mut sent, &sink);
+        emit(&out, &mut sent, &sink);
+        emit(&out, &mut sent, &sink);
+        let got = got.into_inner();
+        assert_eq!(got.len(), 2, "solo dos avisos con novedades");
+        assert_eq!(got[0].len(), 1);
+        assert_eq!(got[1].len(), 1);
+        assert_eq!(got[1][0].0, "2");
+        assert_eq!(sent, 2);
+    }
+
     /// La ruta Firefox/BiDi debe poder evaluar JS y extraer pedidos del DOM.
     ///
     /// `cargo test firefox_bidi_extracts_orders -- --ignored --test-threads=1`
@@ -96,7 +121,8 @@ mod tests {
         let _ = child.wait();
         std::fs::remove_dir_all(&profile).ok();
         assert!(
-            out.iter().any(|(id, name, _)| id == "12345" && name == "Test Game"),
+            out.iter()
+                .any(|(id, name, _)| id == "12345" && name == "Test Game"),
             "pedidos extraídos: {out:?}"
         );
     }
@@ -104,8 +130,7 @@ mod tests {
 
 /// Eventos CDP guardados mientras `cdp_call` espera su respuesta (los eval
 /// los descartaban: ahí se perdían cuerpos). `drain` los consume.
-static PENDING: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> =
-    std::sync::OnceLock::new();
+static PENDING: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> = std::sync::OnceLock::new();
 
 fn pending() -> std::sync::MutexGuard<'static, Vec<String>> {
     PENDING
@@ -120,15 +145,16 @@ fn cdp_call(
     method: &str,
     params: &str,
 ) -> Result<serde_json::Value, String> {
-    ws.send_text(&format!(r#"{{"id":{id},"method":"{method}","params":{params}}}"#))?;
+    ws.send_text(&format!(
+        r#"{{"id":{id},"method":"{method}","params":{params}}}"#
+    ))?;
     let t0 = Instant::now();
     loop {
         if t0.elapsed() > Duration::from_secs(15) {
             return Err("CDP sin respuesta.".into());
         }
         let text = ws.recv_text()?;
-        let v: serde_json::Value =
-            serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
         if v.get("id").and_then(|x| x.as_u64()) == Some(id as u64) {
             return Ok(v);
         }
@@ -145,7 +171,10 @@ fn page_ws(port: u16, deadline: Instant) -> Result<(crate::meta_auth::Ws, String
         if Instant::now() > deadline {
             return Err("Sin pestaña.".into());
         }
-        if let Ok(r) = http.get(format!("http://127.0.0.1:{port}/json/list")).send() {
+        if let Ok(r) = http
+            .get(format!("http://127.0.0.1:{port}/json/list"))
+            .send()
+        {
             if let Ok(tabs) = r.json::<serde_json::Value>() {
                 if let Some(arr) = tabs.as_array() {
                     let mut best: Option<String> = None;
@@ -157,8 +186,12 @@ fn page_ws(port: u16, deadline: Instant) -> Result<(crate::meta_auth::Ws, String
                             continue;
                         }
                         let u = t.get("url").and_then(|x| x.as_str()).unwrap_or("");
-                        let w = t.get("webSocketDebuggerUrl").and_then(|x| x.as_str()).unwrap_or("");
-                        if w.is_empty() || !(u.starts_with("https://") || u.starts_with("http://")) {
+                        let w = t
+                            .get("webSocketDebuggerUrl")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("");
+                        if w.is_empty() || !(u.starts_with("https://") || u.starts_with("http://"))
+                        {
                             continue;
                         }
                         if u.contains("meta.com/my/orders") {
@@ -166,7 +199,9 @@ fn page_ws(port: u16, deadline: Instant) -> Result<(crate::meta_auth::Ws, String
                             best_url = u.into();
                             break;
                         }
-                        if fallback.is_none() && (u.contains("meta.com") || u.contains("oculus.com")) {
+                        if fallback.is_none()
+                            && (u.contains("meta.com") || u.contains("oculus.com"))
+                        {
                             fallback = Some(w.into());
                             fallback_url = u.into();
                         }
@@ -178,8 +213,7 @@ fn page_ws(port: u16, deadline: Instant) -> Result<(crate::meta_auth::Ws, String
                     };
                     let _ = url;
                     if let Some(p) = w.split(&format!(":{port}")).nth(1) {
-                        let mut ws =
-                            crate::meta_auth::Ws::connect("127.0.0.1", port, p)?;
+                        let ws = crate::meta_auth::Ws::connect("127.0.0.1", port, p)?;
                         ws.stream
                             .set_read_timeout(Some(Duration::from_secs(5)))
                             .map_err(|e| e.to_string())?;
@@ -209,7 +243,9 @@ fn eval(ws: &mut crate::meta_auth::Ws, id: &mut u32, expr: &str) -> String {
 
 fn eval_async(ws: &mut crate::meta_auth::Ws, id: &mut u32, expr: &str) -> String {
     *id += 1;
-    let params = serde_json::json!({"expression": expr, "awaitPromise": true, "returnByValue": true}).to_string();
+    let params =
+        serde_json::json!({"expression": expr, "awaitPromise": true, "returnByValue": true})
+            .to_string();
     match cdp_call(ws, *id, "Runtime.evaluate", &params) {
         Ok(v) => {
             if let Some(ex) = v.get("result").and_then(|x| x.get("exceptionDetails")) {
@@ -326,7 +362,10 @@ fn fetch_pages(
         if let Some(o) = vars.as_object_mut() {
             o.insert(
                 "cursor".into(),
-                cursor.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null),
+                cursor
+                    .clone()
+                    .map(serde_json::Value::String)
+                    .unwrap_or(serde_json::Value::Null),
             );
         }
         let body = pairs
@@ -343,7 +382,11 @@ fn fetch_pages(
             .join("&");
         // El cuerpo ya va codificado: sin comillas ni barras, inyección segura.
         if page == 0 {
-            eval(ws, idc, &["window.__qd_code=\"", WORKER_CODE, "\""].concat());
+            eval(
+                ws,
+                idc,
+                &["window.__qd_code=\"", WORKER_CODE, "\""].concat(),
+            );
         }
         eval(ws, idc, &["window.__qd_b=\"", &body, "\""].concat());
         let text = eval_async(ws, idc, RUN_JS);
@@ -352,7 +395,13 @@ fn fetch_pages(
             break;
         }
         if text.starts_with("JSERR") {
-            crate::meta_auth::note("pedidos", &format!("fetch pág {page}: {}", text.chars().take(160).collect::<String>()));
+            crate::meta_auth::note(
+                "pedidos",
+                &format!(
+                    "fetch pág {page}: {}",
+                    text.chars().take(160).collect::<String>()
+                ),
+            );
             break;
         }
         let body = match text.find('{') {
@@ -377,7 +426,10 @@ fn fetch_pages(
             }
             std::fs::write(&p, body).ok();
         }
-        crate::meta_auth::note("pedidos", &format!("fetch pág {page}: {} juegos ({ecount} edges)", out.len()));
+        crate::meta_auth::note(
+            "pedidos",
+            &format!("fetch pág {page}: {} juegos ({ecount} edges)", out.len()),
+        );
         let edges = v
             .pointer("/data/node/orders_rmas_and_subscriptions/edges")
             .and_then(|e| e.as_array());
@@ -428,10 +480,7 @@ fn hide_pid(pid: u32) {
     }
     let mut ctx = Ctx { pid, hwnd: 0 };
     unsafe {
-        let _ = EnumWindows(
-            Some(cb),
-            LPARAM(&mut ctx as *mut Ctx as isize),
-        );
+        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
         if ctx.hwnd != 0 {
             let (x, y) = unsafe {
                 let cx = GetSystemMetrics(SM_CXSCREEN);
@@ -459,22 +508,17 @@ static BUNDLES: std::sync::OnceLock<std::sync::Mutex<Vec<(String, String)>>> =
     std::sync::OnceLock::new();
 
 fn save_bundle(id: &str, name: &str) {
-    let mut b = BUNDLES
-        .get_or_init(|| std::sync::Mutex::new(Vec::new()))
-        .lock()
-        .unwrap();
+    let mut b = lock(BUNDLES.get_or_init(|| std::sync::Mutex::new(Vec::new())));
     if !b.iter().any(|(i, _)| i == id) {
         b.push((id.to_string(), name.to_string()));
     }
 }
 
 pub fn take_bundles() -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = BUNDLES
-        .get_or_init(|| std::sync::Mutex::new(Vec::new()))
-        .lock()
-        .unwrap()
-        .drain(..)
-        .collect();
+    let mut out: Vec<(String, String)> =
+        lock(BUNDLES.get_or_init(|| std::sync::Mutex::new(Vec::new())))
+            .drain(..)
+            .collect();
     // Persistidos de una captura anterior.
     let f = crate::store::app_dir().join("bundles.json");
     if let Ok(raw) = std::fs::read(&f) {
@@ -530,11 +574,15 @@ fn parse_orders(body: &str, out: &mut Vec<(String, String, String)>) {
     while let Some(cur) = stack.pop() {
         match cur {
             serde_json::Value::Object(m) => {
-                if let (Some(item), Some(status)) =
-                    (m.get("app_store_item"), m.get("status").and_then(|x| x.as_str()))
-                {
+                if let (Some(item), Some(status)) = (
+                    m.get("app_store_item"),
+                    m.get("status").and_then(|x| x.as_str()),
+                ) {
                     let skip = matches!(status, "CANCELED" | "REFUNDED" | "REVERSED" | "FAILED");
-                    let ty = item.get("__typename").and_then(|x| x.as_str()).unwrap_or("");
+                    let ty = item
+                        .get("__typename")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("");
                     let id = item.get("id").and_then(|x| x.as_str()).unwrap_or("");
                     let name = item
                         .get("display_name")
@@ -570,29 +618,27 @@ fn parse_orders(body: &str, out: &mut Vec<(String, String, String)>) {
 }
 
 /// postData de la consulta de pedidos (para paginarla por fetch en página).
-static QUERY: std::sync::OnceLock<std::sync::Mutex<Option<String>>> =
-    std::sync::OnceLock::new();
+static QUERY: std::sync::OnceLock<std::sync::Mutex<Option<String>>> = std::sync::OnceLock::new();
 
 fn save_query(s: &str) {
-    let mut q = QUERY
-        .get_or_init(|| std::sync::Mutex::new(None))
-        .lock()
-        .unwrap();
+    let mut q = lock(QUERY.get_or_init(|| std::sync::Mutex::new(None)));
     if q.is_none() {
         *q = Some(s.to_string());
     }
 }
 
 fn take_query() -> Option<String> {
-    QUERY
-        .get_or_init(|| std::sync::Mutex::new(None))
-        .lock()
-        .unwrap()
-        .take()
+    lock(QUERY.get_or_init(|| std::sync::Mutex::new(None))).take()
 }
 
 /// Recoge respuestas de pedidos durante `secs` segundos.
-fn drain(ws: &mut crate::meta_auth::Ws, idc: &mut u32, secs: u64, out: &mut Vec<(String, String, String)>, stat: &mut (u32, u32, u32)) {
+fn drain(
+    ws: &mut crate::meta_auth::Ws,
+    idc: &mut u32,
+    secs: u64,
+    out: &mut Vec<(String, String, String)>,
+    stat: &mut (u32, u32, u32),
+) {
     let t0 = Instant::now();
     let mut wanted: Vec<(String, String)> = vec![]; // (requestId, método+url)
     let mut sent: Vec<(u64, String, String)> = vec![]; // (id CDP, requestId, url)
@@ -609,8 +655,7 @@ fn drain(ws: &mut crate::meta_auth::Ws, idc: &mut u32, secs: u64, out: &mut Vec<
                 Err(_) => continue,
             }
         };
-        let v: serde_json::Value =
-            serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
         let method = v.get("method").and_then(|x| x.as_str()).unwrap_or("");
         let params = v.get("params").cloned().unwrap_or(serde_json::Value::Null);
         if method == "Network.requestWillBeSent" {
@@ -619,14 +664,24 @@ fn drain(ws: &mut crate::meta_auth::Ws, idc: &mut u32, secs: u64, out: &mut Vec<
                 .and_then(|r| r.get("url"))
                 .and_then(|x| x.as_str())
                 .unwrap_or("");
-            let rid = params.get("requestId").and_then(|x| x.as_str()).unwrap_or("");
+            let rid = params
+                .get("requestId")
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
             let m = params
                 .get("request")
                 .and_then(|r| r.get("method"))
                 .and_then(|x| x.as_str())
                 .unwrap_or("?");
             if m == "POST" {
-                let tail: String = url.chars().rev().take(110).collect::<String>().chars().rev().collect();
+                let tail: String = url
+                    .chars()
+                    .rev()
+                    .take(110)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect();
                 crate::meta_auth::note("pedidos", &format!("POST {tail}"));
             }
             if (url.contains("/a/fl") || url.contains("api/graphql")) && !url.contains("rsrc.php") {
@@ -641,27 +696,53 @@ fn drain(ws: &mut crate::meta_auth::Ws, idc: &mut u32, secs: u64, out: &mut Vec<
                     {
                         if pd.contains("SubscriptionsQuery") {
                             save_query(pd);
-                            crate::meta_auth::note("pedidos", &format!("consulta POST len={}", pd.len()));
+                            crate::meta_auth::note(
+                                "pedidos",
+                                &format!("consulta POST len={}", pd.len()),
+                            );
                         }
                     }
                 }
             }
         } else if method == "Network.responseReceived" {
-            let rid = params.get("requestId").and_then(|x| x.as_str()).unwrap_or("");
+            let rid = params
+                .get("requestId")
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
             if let Some((_, u)) = wanted.iter().find(|(id, _)| id == rid) {
-                let resp = params.get("response").cloned().unwrap_or(serde_json::Value::Null);
+                let resp = params
+                    .get("response")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
                 let status = resp.get("status").and_then(|x| x.as_u64()).unwrap_or(0);
-                let cached = resp.get("fromDiskCache").and_then(|x| x.as_bool()).unwrap_or(false);
-                let tail: String = u.chars().rev().take(100).collect::<String>().chars().rev().collect();
+                let cached = resp
+                    .get("fromDiskCache")
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or(false);
+                let tail: String = u
+                    .chars()
+                    .rev()
+                    .take(100)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect();
                 crate::meta_auth::note("pedidos", &format!("rr {status} cache={cached} {tail}"));
             }
         } else if method == "Network.loadingFinished" {
-            let rid = params.get("requestId").and_then(|x| x.as_str()).unwrap_or("");
+            let rid = params
+                .get("requestId")
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
             if wanted.iter().any(|(id, _)| id == rid) {
                 stat.1 += 1;
                 *idc += 1;
                 let gid = *idc;
-                let u = wanted.iter().find(|(id, _)| id == rid).map(|(_, u)| u.clone()).unwrap_or_default();
+                let u = wanted
+                    .iter()
+                    .find(|(id, _)| id == rid)
+                    .map(|(_, u)| u.clone())
+                    .unwrap_or_default();
                 sent.push((gid as u64, rid.to_string(), u));
                 let _ = ws.send_text(&format!(
                     r#"{{"id":{gid},"method":"Network.getResponseBody","params":{{"requestId":"{rid}"}}}}"#
@@ -676,8 +757,19 @@ fn drain(ws: &mut crate::meta_auth::Ws, idc: &mut u32, secs: u64, out: &mut Vec<
                 .and_then(|x| x.as_str())
             {
                 let gid = v.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
-                let u = sent.iter().find(|(g, _, _)| *g == gid).map(|(_, _, u)| u.clone()).unwrap_or_default();
-                let tail: String = u.chars().rev().take(80).collect::<String>().chars().rev().collect();
+                let u = sent
+                    .iter()
+                    .find(|(g, _, _)| *g == gid)
+                    .map(|(_, _, u)| u.clone())
+                    .unwrap_or_default();
+                let tail: String = u
+                    .chars()
+                    .rev()
+                    .take(80)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect();
                 crate::meta_auth::note("pedidos", &format!("cuerpo len={} {tail}", body.len()));
                 if dbg_n < 4 {
                     let p = crate::store::app_dir().join(format!("pedidos-dbg-{dbg_n}.txt"));
@@ -711,10 +803,7 @@ fn drain(ws: &mut crate::meta_auth::Ws, idc: &mut u32, secs: u64, out: &mut Vec<
 /// Extrae pedidos incrustados en el HTML (Meta los pinta sin pedirlos por red).
 const DOM_JS: &str = r#"(()=>{const h=document.documentElement.innerHTML;const out=[];const re=/"status":"([A-Z_]+)"[\s\S]{0,3000}?"app_store_item":\{"__typename":"([^"]+)","id":"(\d+)","display_name":"((?:[^"\\]|\\.)*)"(?:[\s\S]{0,1500}?"uri":"((?:[^"\\]|\\.)*)")?/g;let m;let g=0;while((m=re.exec(h))&&g++<3000){out.push([m[1],m[2],m[3],m[4],m[5]||""]);}return JSON.stringify(out);})()"#;
 
-fn dom_extract_with(
-    eval: &mut dyn FnMut(&str) -> String,
-    out: &mut Vec<(String, String, String)>,
-) {
+fn dom_extract_with(eval: &mut dyn FnMut(&str) -> String, out: &mut Vec<(String, String, String)>) {
     let t = eval(DOM_JS);
     if t.is_empty() {
         return;
@@ -730,7 +819,10 @@ fn dom_extract_with(
         if id.is_empty() {
             continue;
         }
-        if matches!(status.as_str(), "CANCELED" | "REFUNDED" | "REVERSED" | "FAILED") {
+        if matches!(
+            status.as_str(),
+            "CANCELED" | "REFUNDED" | "REVERSED" | "FAILED"
+        ) {
             continue;
         }
         if ty.contains("Bundle") || ty.contains("Pack") {
@@ -760,14 +852,17 @@ fn dom_extract(
 }
 
 /// Emite el progreso si hay novedades (la UI va pintando la Biblioteca).
+/// Se envían solo las fichas nuevas: reinsertar toda la lista en cada aviso
+/// costaba O(n²) y congelaba la UI en bibliotecas grandes.
 fn emit(
     out: &[(String, String, String)],
     sent: &mut usize,
     progress: &dyn Fn(Vec<(String, String, String)>),
 ) {
     if out.len() > *sent {
+        let fresh = out[*sent..].to_vec();
         *sent = out.len();
-        progress(out.to_vec());
+        progress(fresh);
     }
 }
 
@@ -783,7 +878,12 @@ pub fn capture_orders(
     let mut idc = 100u32;
     cdp_call(&mut ws, 10, "Network.enable", "{}")?;
     // Sin caché: si no, las respuestas vienen 304/vacías y no hay cuerpos.
-    match cdp_call(&mut ws, 12, "Network.setCacheDisabled", r#"{"cacheDisabled":true}"#) {
+    match cdp_call(
+        &mut ws,
+        12,
+        "Network.setCacheDisabled",
+        r#"{"cacheDisabled":true}"#,
+    ) {
         Ok(_) => crate::meta_auth::note("pedidos", "caché CDP off"),
         Err(e) => crate::meta_auth::note("pedidos", &format!("caché CDP err: {e}")),
     }
@@ -846,7 +946,10 @@ pub fn capture_orders(
     }
     // Remate por fetch en página: trae TODO lo que falte, sin scroll.
     if let Some(post) = take_query() {
-        crate::meta_auth::note("pedidos", &format!("paginando por fetch ({} enviados)", post.len()));
+        crate::meta_auth::note(
+            "pedidos",
+            &format!("paginando por fetch ({} enviados)", post.len()),
+        );
         fetch_pages(&mut ws, &mut idc, &post, &mut out);
         emit(&out, &mut sent, progress);
     }
@@ -855,7 +958,13 @@ pub fn capture_orders(
     emit(&out, &mut sent, progress);
     crate::meta_auth::note(
         "pedidos",
-        &format!("resumen req={} fin={} cuerpos={} juegos={}", stat.0, stat.1, stat.2, out.len()),
+        &format!(
+            "resumen req={} fin={} cuerpos={} juegos={}",
+            stat.0,
+            stat.1,
+            stat.2,
+            out.len()
+        ),
     );
     // Guarda bundles para expandirlos aunque se cierre QD.
     save_bundles_file(&take_bundles());
@@ -991,10 +1100,8 @@ pub fn rift_session() -> Result<String, String> {
 pub fn browser_get_status(port: u16, url: &str, secs: u64) -> Result<String, String> {
     let (mut ws, _) = page_ws(port, Instant::now() + Duration::from_secs(25))?;
     let nav = serde_json::json!({"url": url}).to_string();
-    ws.send_text(&format!(
-        r#"{{"id":310,"method":"Network.enable","params":{{}}}}"#
-    ))
-    .ok();
+    ws.send_text(r#"{"id":310,"method":"Network.enable","params":{}}"#)
+        .ok();
     // Vacía la cola de eventos previos.
     pending().clear();
     ws.send_text(&format!(
@@ -1041,10 +1148,7 @@ fn cdp_response_for(text: &str, url: &str) -> Option<String> {
         .to_string();
     let len = r
         .get("headers")
-        .and_then(|h| {
-            h.get("content-length")
-                .or_else(|| h.get("Content-Length"))
-        })
+        .and_then(|h| h.get("content-length").or_else(|| h.get("Content-Length")))
         .map(|x| {
             if let Some(s) = x.as_str() {
                 s.to_string()
@@ -1147,8 +1251,7 @@ fn orders_firefox(
     // 1) Invisible: si la sesión ya vale, no molesta con una ventana.
     crate::meta_auth::note("pedidos", "Firefox: intento invisible");
     let headless_deadline = Instant::now() + Duration::from_secs(20);
-    if let Ok(mut child) =
-        crate::browser::launch_firefox_url(exe, port, profile, ORDERS_URL, true)
+    if let Ok(mut child) = crate::browser::launch_firefox_url(exe, port, profile, ORDERS_URL, true)
     {
         if let Ok(mut bidi) = crate::browser::Bidi::connect(port, headless_deadline) {
             bidi.set_deadline(headless_deadline);
@@ -1269,9 +1372,6 @@ fn capture_orders_bidi(
     dom_extract_with(&mut eval, &mut out);
     emit(&out, &mut sent, progress);
     save_bundles_file(&take_bundles());
-    crate::meta_auth::note(
-        "pedidos",
-        &format!("resumen Firefox: juegos={}", out.len()),
-    );
+    crate::meta_auth::note("pedidos", &format!("resumen Firefox: juegos={}", out.len()));
     Ok(out)
 }

@@ -10,7 +10,7 @@ impl App {
     pub(crate) fn ui_modals(&mut self, ctx: &egui::Context, lang: &str) {
         // Modales
         if self.confirm_del_all {
-            let n = store::library_all().len();
+            let n = self.lib_total;
             egui::Window::new(tr(lang, "Eliminar biblioteca"))
                 .collapsible(false)
                 .resizable(false)
@@ -160,13 +160,8 @@ impl App {
                                         .striped(true)
                                         .spacing([8.0, 2.0])
                                         .show(ui, |ui| {
-                                            for (sel, pack, files) in
-                                                d.langs.iter_mut()
-                                            {
-                                                let total: u64 = files
-                                                    .iter()
-                                                    .map(|f| f.size)
-                                                    .sum();
+                                            for (sel, pack, files) in d.langs.iter_mut() {
+                                                let total: u64 = files.iter().map(|f| f.size).sum();
                                                 let mut kinds: Vec<String> = files
                                                     .iter()
                                                     .map(|f| tr(lang, lang_kind(&f.name)))
@@ -202,10 +197,8 @@ impl App {
                                                 ui.checkbox(sel, "");
                                                 ui.add_sized(
                                                     egui::vec2(360.0, 0.0),
-                                                    egui::Label::new(
-                                                        egui::RichText::new(title),
-                                                    )
-                                                    .truncate(),
+                                                    egui::Label::new(egui::RichText::new(title))
+                                                        .truncate(),
                                                 )
                                                 .on_hover_text(tip);
                                                 ui.with_layout(

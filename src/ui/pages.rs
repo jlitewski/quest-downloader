@@ -10,7 +10,14 @@ use crate::store;
 use eframe::egui;
 
 impl App {
-    pub(crate) fn ui_library(&mut self, ui: &mut egui::Ui, txt: egui::Color32, card: egui::Color32, border: egui::Color32, accent: egui::Color32) {
+    pub(crate) fn ui_library(
+        &mut self,
+        ui: &mut egui::Ui,
+        txt: egui::Color32,
+        card: egui::Color32,
+        border: egui::Color32,
+        accent: egui::Color32,
+    ) {
         let lang = self.lang.clone();
         ui.horizontal(|ui| {
             ui.label("🔍");
@@ -29,26 +36,23 @@ impl App {
                 self.confirm_del_all = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let libs = store::library_all();
-                let n = libs.iter().filter(|g| g.owned).count();
+                let n = self.lib_owned;
                 ui.label(format!(
                     "{n} {} {} {}",
                     tr(&lang, "de"),
-                    libs.len(),
+                    self.lib_total,
                     tr(&lang, "vinculados")
                 ));
             });
         });
         let q = self.filter.to_lowercase();
-        let mut libs: Vec<store::Game> = store::library_all()
-            .into_iter()
-            .filter(|g| {
-                g.name.to_lowercase().contains(&q)
-                    && game_platform(g) != "rift"
-            })
+        let mut libs: Vec<store::Game> = self
+            .library
+            .iter()
+            .filter(|g| g.name.to_lowercase().contains(&q) && game_platform(g) != "rift")
+            .cloned()
             .collect();
-        libs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-        self.library = store::library_all();
+        libs.sort_by_key(|a| a.name.to_lowercase());
         self.hits.clear();
         // Columnas dinámicas (2-5): a tamaño completo entran 5
         let ncols = ((ui.available_width() / 160.0).round() as usize).clamp(2, 5);
@@ -64,175 +68,189 @@ impl App {
                     .spacing([8.0, 8.0])
                     .show(ui, |ui| {
                         for (i, g) in libs.iter().enumerate() {
-                    let is_sel = self.selected.as_ref() == Some(&g.id);
-                    let dl_tex = self.dl_tex.clone();
-                    let web_tex = self.web_tex.clone();
-                    let apk_done = has_apk(g);
-                    let frac = self.card_frac(&g.id);
-                    let frame = egui::Frame::new()
-                        .fill(card)
-                        .corner_radius(10u8)
-                        .stroke(egui::Stroke::new(2.0_f32, if is_sel { accent } else { border }))
-                        .inner_margin(0.0);
-                    let fr = frame
-                        .show(ui, |ui| {
-                            ui.set_min_size(egui::vec2(cw, cw));
-                            ui.set_max_size(egui::vec2(cw, cw));
-                            // Portada 240x240 a sangre (recorte central, sin deformar).
-                            // La ficha es la imagen: título, estado e iconos van superpuestos.
-                            let r = if let Some(c) = self.covers.get(&g.id) {
-                                ui.add(
-                                    egui::Image::new(&c.tex)
-                                        .uv(cover_uv(c.w, c.h))
-                                        .corner_radius(10u8)
-                                        .fit_to_exact_size(egui::vec2(cw, cw)),
-                                )
-                                .rect
-                            } else {
-                                let (rr, _) = ui.allocate_exact_size(
-                                    egui::vec2(cw, cw),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter().rect_filled(
-                                    rr,
-                                    10.0,
-                                    egui::Color32::from_rgb(0x1e, 0x1e, 0x1e),
-                                );
-                                let mut ph = ui.child_ui(
-                                    rr,
-                                    egui::Layout::centered_and_justified(
-                                        egui::Direction::TopDown,
-                                    ),
-                                    None,
-                                );
-                                ph.label(egui::RichText::new("🎮").size(44.0));
-                                rr
-                            };
-                            let (st, st_col) = if g.owned {
-                                (
-                                    tr(&lang, "Vinculado"),
-                                    egui::Color32::from_rgb(0x7f, 0xd6, 0x7f),
-                                )
-                            } else if g.verified_at > 0 {
-                                (
-                                    tr(&lang, "No vinculado"),
-                                    egui::Color32::from_rgb(0xc9, 0x6a, 0x5a),
-                                )
-                            } else {
-                                (tr(&lang, "Sin comprobar"), egui::Color32::GRAY)
-                            };
-                            let st_txt = format!(
-                                "{st}{}{}",
-                                if apk_done {
-                                    format!(" · {}", tr(&lang, "Descargado"))
-                                } else {
-                                    String::new()
-                                },
-                                if g.size.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(" · {}", g.size)
-                                },
-                            );
-                            // Etiqueta PCVR arriba a la derecha.
-                            if g.info.get("platform").and_then(|v| v.as_str()).unwrap_or("") == "rift" {
-                                let gal = ui.painter().layout_no_wrap(
-                                    "PCVR".to_string(),
-                                    egui::FontId::proportional(13.0),
-                                    egui::Color32::WHITE,
-                                );
-                                let bg = egui::Rect::from_min_size(
-                                    egui::pos2(r.max.x - 8.0 - gal.size().x - 12.0, r.min.y + 8.0),
-                                    egui::vec2(gal.size().x + 12.0, gal.size().y + 6.0),
-                                );
-                                ui.painter().rect_filled(
-                                    bg,
-                                    5.0,
-                                    egui::Color32::from_rgb(0x1f, 0x9d, 0x4d),
-                                );
-                                ui.painter().galley(
-                                    egui::pos2(bg.min.x + 6.0, bg.min.y + 3.0),
-                                    gal,
-                                    egui::Color32::WHITE,
-                                );
-                            }
-                            // Barra inferior sobre la imagen: título + estado | iconos
-                            let bar_h = 52.0;
-                            let bar = egui::Rect::from_min_size(
-                                egui::pos2(r.min.x, r.max.y - bar_h),
-                                egui::vec2(r.width(), bar_h),
-                            );
-                            ui.painter().rect_filled(
-                                bar,
-                                egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 },
-                                egui::Color32::from_black_alpha(165),
-                            );
-                            let mut bar_ui = ui.child_ui(
-                                bar.shrink(6.0),
-                                egui::Layout::left_to_right(egui::Align::Min),
-                                None,
-                            );
-                            bar_ui.vertical(|ui| {
-                                ui.set_min_size(egui::vec2(tw, 0.0));
-                                ui.set_max_size(egui::vec2(tw, 40.0));
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&g.name)
-                                            .strong()
-                                            .size(13.0)
-                                            .color(egui::Color32::WHITE),
+                            let is_sel = self.selected.as_ref() == Some(&g.id);
+                            let dl_tex = self.dl_tex.clone();
+                            let web_tex = self.web_tex.clone();
+                            let apk_done = has_apk(g);
+                            let frac = self.card_frac(&g.id);
+                            let frame = egui::Frame::new()
+                                .fill(card)
+                                .corner_radius(10u8)
+                                .stroke(egui::Stroke::new(
+                                    2.0_f32,
+                                    if is_sel { accent } else { border },
+                                ))
+                                .inner_margin(0.0);
+                            let fr = frame.show(ui, |ui| {
+                                ui.set_min_size(egui::vec2(cw, cw));
+                                ui.set_max_size(egui::vec2(cw, cw));
+                                // Portada 240x240 a sangre (recorte central, sin deformar).
+                                // La ficha es la imagen: título, estado e iconos van superpuestos.
+                                let r = if let Some(c) = self.covers.get(&g.id) {
+                                    ui.add(
+                                        egui::Image::new(&c.tex)
+                                            .uv(cover_uv(c.w, c.h))
+                                            .corner_radius(10u8)
+                                            .fit_to_exact_size(egui::vec2(cw, cw)),
                                     )
-                                    .truncate()
-                                    .selectable(false),
-                                );
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(st_txt).small().color(st_col),
-                                    )
-                                    .selectable(false),
-                                );
-                            });
-                            // Iconos: solo dibujo (el clic se resuelve a mano en update)
-                            let uv_full = egui::Rect::from_min_max(
-                                egui::pos2(0.0, 0.0),
-                                egui::pos2(1.0, 1.0),
-                            );
-                            let (web_ir, dl_ir) = card_hit_rects(r);
-                            for (tex, ir) in
-                                [(web_tex.as_ref(), web_ir), (dl_tex.as_ref(), dl_ir)]
-                            {
-                                if let Some(t) = tex {
-                                    ui.painter().circle_filled(
-                                        ir.center(),
-                                        ir.height() / 2.0,
-                                        egui::Color32::from_black_alpha(110),
+                                    .rect
+                                } else {
+                                    let (rr, _) = ui.allocate_exact_size(
+                                        egui::vec2(cw, cw),
+                                        egui::Sense::hover(),
                                     );
-                                    ui.painter().image(
-                                        t.id(),
-                                        ir.shrink(5.0),
-                                        uv_full,
+                                    ui.painter().rect_filled(
+                                        rr,
+                                        10.0,
+                                        egui::Color32::from_rgb(0x1e, 0x1e, 0x1e),
+                                    );
+                                    let mut ph =
+                                        ui.new_child(egui::UiBuilder::new().max_rect(rr).layout(
+                                            egui::Layout::centered_and_justified(
+                                                egui::Direction::TopDown,
+                                            ),
+                                        ));
+                                    ph.label(egui::RichText::new("🎮").size(44.0));
+                                    rr
+                                };
+                                let (st, st_col) = if g.owned {
+                                    (
+                                        tr(&lang, "Vinculado"),
+                                        egui::Color32::from_rgb(0x7f, 0xd6, 0x7f),
+                                    )
+                                } else if g.verified_at > 0 {
+                                    (
+                                        tr(&lang, "No vinculado"),
+                                        egui::Color32::from_rgb(0xc9, 0x6a, 0x5a),
+                                    )
+                                } else {
+                                    (tr(&lang, "Sin comprobar"), egui::Color32::GRAY)
+                                };
+                                let st_txt = format!(
+                                    "{st}{}{}",
+                                    if apk_done {
+                                        format!(" · {}", tr(&lang, "Descargado"))
+                                    } else {
+                                        String::new()
+                                    },
+                                    if g.size.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!(" · {}", g.size)
+                                    },
+                                );
+                                // Etiqueta PCVR arriba a la derecha.
+                                if g.info
+                                    .get("platform")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    == "rift"
+                                {
+                                    let gal = ui.painter().layout_no_wrap(
+                                        "PCVR".to_string(),
+                                        egui::FontId::proportional(13.0),
+                                        egui::Color32::WHITE,
+                                    );
+                                    let bg = egui::Rect::from_min_size(
+                                        egui::pos2(
+                                            r.max.x - 8.0 - gal.size().x - 12.0,
+                                            r.min.y + 8.0,
+                                        ),
+                                        egui::vec2(gal.size().x + 12.0, gal.size().y + 6.0),
+                                    );
+                                    ui.painter().rect_filled(
+                                        bg,
+                                        5.0,
+                                        egui::Color32::from_rgb(0x1f, 0x9d, 0x4d),
+                                    );
+                                    ui.painter().galley(
+                                        egui::pos2(bg.min.x + 6.0, bg.min.y + 3.0),
+                                        gal,
                                         egui::Color32::WHITE,
                                     );
                                 }
-                            }
-                            // Progreso: línea fina al pie de la ficha
-                            if let Some(f) = frac {
-                                let pw = r.width() * f.clamp(0.0, 1.0);
-                                ui.painter().rect_filled(
-                                    egui::Rect::from_min_size(
-                                        egui::pos2(r.min.x, r.max.y - 4.0),
-                                        egui::vec2(pw, 4.0),
-                                    ),
-                                    4u8,
-                                    accent,
+                                // Barra inferior sobre la imagen: título + estado | iconos
+                                let bar_h = 52.0;
+                                let bar = egui::Rect::from_min_size(
+                                    egui::pos2(r.min.x, r.max.y - bar_h),
+                                    egui::vec2(r.width(), bar_h),
                                 );
-                            }
-                            (web_ir, dl_ir)
-                        });
-                    let resp = fr.response;
-                    self.hits
-                        .push((g.id.clone(), resp.rect, fr.inner.0, fr.inner.1));
-                    let _ = txt;
+                                ui.painter().rect_filled(
+                                    bar,
+                                    egui::CornerRadius {
+                                        nw: 0,
+                                        ne: 0,
+                                        sw: 10,
+                                        se: 10,
+                                    },
+                                    egui::Color32::from_black_alpha(165),
+                                );
+                                let mut bar_ui = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .max_rect(bar.shrink(6.0))
+                                        .layout(egui::Layout::left_to_right(egui::Align::Min)),
+                                );
+                                bar_ui.vertical(|ui| {
+                                    ui.set_min_size(egui::vec2(tw, 0.0));
+                                    ui.set_max_size(egui::vec2(tw, 40.0));
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&g.name)
+                                                .strong()
+                                                .size(13.0)
+                                                .color(egui::Color32::WHITE),
+                                        )
+                                        .truncate()
+                                        .selectable(false),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(st_txt).small().color(st_col),
+                                        )
+                                        .selectable(false),
+                                    );
+                                });
+                                // Iconos: solo dibujo (el clic se resuelve a mano en update)
+                                let uv_full = egui::Rect::from_min_max(
+                                    egui::pos2(0.0, 0.0),
+                                    egui::pos2(1.0, 1.0),
+                                );
+                                let (web_ir, dl_ir) = card_hit_rects(r);
+                                for (tex, ir) in
+                                    [(web_tex.as_ref(), web_ir), (dl_tex.as_ref(), dl_ir)]
+                                {
+                                    if let Some(t) = tex {
+                                        ui.painter().circle_filled(
+                                            ir.center(),
+                                            ir.height() / 2.0,
+                                            egui::Color32::from_black_alpha(110),
+                                        );
+                                        ui.painter().image(
+                                            t.id(),
+                                            ir.shrink(5.0),
+                                            uv_full,
+                                            egui::Color32::WHITE,
+                                        );
+                                    }
+                                }
+                                // Progreso: línea fina al pie de la ficha
+                                if let Some(f) = frac {
+                                    let pw = r.width() * f.clamp(0.0, 1.0);
+                                    ui.painter().rect_filled(
+                                        egui::Rect::from_min_size(
+                                            egui::pos2(r.min.x, r.max.y - 4.0),
+                                            egui::vec2(pw, 4.0),
+                                        ),
+                                        4u8,
+                                        accent,
+                                    );
+                                }
+                                (web_ir, dl_ir)
+                            });
+                            let resp = fr.response;
+                            self.hits
+                                .push((g.id.clone(), resp.rect, fr.inner.0, fr.inner.1));
+                            let _ = txt;
                             if i % ncols == ncols - 1 {
                                 ui.end_row();
                             }
@@ -318,10 +336,25 @@ impl App {
                         if ui.button(tr(&lang, "Abrir en la Store")).clicked() {
                             open_url(&app.store_url);
                         }
-                        if ui.button(tr(&lang, "Descargar")).clicked() {
+                        let is_owned = app.owned || owned.contains(app.id.as_str());
+                        if ui
+                            .add_enabled(is_owned, egui::Button::new(tr(&lang, "Descargar")))
+                            .on_disabled_hover_text(tr(
+                                &lang,
+                                "Añádelo a tu cuenta de Meta (Abrir en la Store) para poder descargar.",
+                            ))
+                            .clicked()
+                        {
                             action = Some((i, true));
                         }
-                        if ui.button(tr(&lang, "Añadir a Biblioteca")).clicked() {
+                        if ui
+                            .button(tr(&lang, "Añadir a Biblioteca"))
+                            .on_hover_text(tr(
+                                &lang,
+                                "Solo se guarda en QD. Para descargar, el juego debe estar en tu cuenta de Meta.",
+                            ))
+                            .clicked()
+                        {
                             action = Some((i, false));
                         }
                     });
@@ -341,8 +374,8 @@ impl App {
                     store_url: app.store_url.clone(),
                     owned: false,
                     verified_at: 0,
-                art_url: String::new(),
-                            info: serde_json::json!({
+                    art_url: String::new(),
+                    info: serde_json::json!({
                         "genres": app.genres, "image_url": app.image_url, "platform": app.platform,
                     }),
                 };
@@ -398,6 +431,11 @@ impl App {
                             })
                             .small(),
                         );
+                        ui.label(
+                            egui::RichText::new(j.dest.display().to_string())
+                                .small()
+                                .color(egui::Color32::GRAY),
+                        );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button(tr(&lang, "Cancelar")).clicked() {
@@ -409,10 +447,11 @@ impl App {
                                     self.dm.pause(&j.id);
                                 }
                             }
-                            JobStatus::Paused | JobStatus::Error => {
-                                if ui.button(tr(&lang, "Reanudar")).clicked() {
-                                    DownloadManager::resume_with(&self.dm, &j.id);
-                                }
+                            JobStatus::Paused | JobStatus::Error
+                                if ui.button(tr(&lang, "Reanudar")).clicked() =>
+                            {
+                                self.dl_reported.remove(&j.id);
+                                DownloadManager::resume_with(&self.dm, &j.id);
                             }
                             _ => {}
                         }
@@ -426,4 +465,3 @@ impl App {
         });
     }
 }
-

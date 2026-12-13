@@ -3,10 +3,13 @@
 //! - `GET /api/games` → JSON con lo descargado (carpetas con `base.apk`).
 //! - `GET /f/<carpeta>/<fichero>` → APK/OBB con soporte `Range`.
 //! - `GET /cover/<id>.jpg` → portada en caché.
+//!
 //! Todo exige `?t=<token>` o cabecera `X-QD-Token` (se muestra en Descargas).
 
 use std::io::Read;
 use std::sync::Mutex;
+
+use crate::lock::lock;
 
 pub const PORT: u16 = 4690;
 
@@ -34,7 +37,7 @@ pub struct SrvInfo {
 }
 
 pub fn status() -> SrvInfo {
-    let c = CTL.lock().unwrap();
+    let c = lock(&CTL);
     SrvInfo {
         running: c.running,
         ip: c.ip.clone(),
@@ -110,11 +113,7 @@ pub fn local_ip() -> String {
 }
 
 fn authorized(req: &tiny_http::Request, token: &str) -> bool {
-    if let Some(h) = req
-        .headers()
-        .iter()
-        .find(|h| h.field.equiv("X-QD-Token"))
-    {
+    if let Some(h) = req.headers().iter().find(|h| h.field.equiv("X-QD-Token")) {
         if h.value.as_str() == token {
             return true;
         }
@@ -137,7 +136,9 @@ fn games_json(token: &str) -> String {
     let mut out = String::from("[");
     let mut first = true;
     let root = crate::store::download_dir();
-    let entries = std::fs::read_dir(&root).map(|r| r.collect::<Vec<_>>()).unwrap_or_default();
+    let entries = std::fs::read_dir(&root)
+        .map(|r| r.collect::<Vec<_>>())
+        .unwrap_or_default();
     for e in entries {
         let Ok(e) = e else { continue };
         let dir = e.path();
@@ -146,8 +147,7 @@ fn games_json(token: &str) -> String {
         }
         let folder = dir.file_name().and_then(|n| n.to_str()).unwrap_or("?");
         let g = lib.iter().find(|g| {
-            safe(&g.name) == folder
-                || (!g.package.trim().is_empty() && safe(&g.package) == folder)
+            safe(&g.name) == folder || (!g.package.trim().is_empty() && safe(&g.package) == folder)
         });
         // APK oficial (<paquete>.apk) o antiguo base.apk: el que haya.
         let mut apk = "base.apk".to_string();
@@ -157,13 +157,18 @@ fn games_json(token: &str) -> String {
                     .flatten()
                     .map(|x| x.path())
                     .filter(|p| {
-                        p.extension().and_then(|x| x.to_str()).map(|e| e.to_lowercase())
-                            == Some("apk".into()) && p.is_file()
+                        p.extension()
+                            .and_then(|x| x.to_str())
+                            .map(|e| e.to_lowercase())
+                            == Some("apk".into())
+                            && p.is_file()
                     })
                     .collect();
                 v.sort();
                 if let Some(n) = v.into_iter().next().and_then(|p| {
-                    p.file_name().and_then(|n| n.to_str()).map(|s| s.to_string())
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|s| s.to_string())
                 }) {
                     apk = n;
                 }
@@ -218,9 +223,10 @@ fn games_json(token: &str) -> String {
                     .collect();
                 v.sort();
                 for p in v {
-                    if let (Some(n), Ok(md)) =
-                        (p.file_name().and_then(|n| n.to_str()), std::fs::metadata(&p))
-                    {
+                    if let (Some(n), Ok(md)) = (
+                        p.file_name().and_then(|n| n.to_str()),
+                        std::fs::metadata(&p),
+                    ) {
                         let key = format!("{prefix}{n}");
                         if !obbs.iter().any(|(k, _)| k == &key) {
                             obbs.push((key, md.len()));
@@ -239,7 +245,9 @@ fn games_json(token: &str) -> String {
         let (name, package, cover) = match g {
             Some(g) => {
                 let c = format!("/cover/{}.jpg?t={}", g.id, token);
-                let has = crate::store::covers_dir().join(format!("{}.jpg", g.id)).exists();
+                let has = crate::store::covers_dir()
+                    .join(format!("{}.jpg", g.id))
+                    .exists();
                 (
                     g.name.clone(),
                     g.package.clone(),
@@ -280,14 +288,18 @@ fn serve_file(req: tiny_http::Request, path: &std::path::Path, mime: &str) {
             let spec = &r[6..];
             let (a, b) = spec.split_once('-').unwrap_or((spec, ""));
             let s: u64 = a.parse().unwrap_or(0);
-            let e: u64 = b.parse::<u64>().map(|v| v.min(total.saturating_sub(1))).unwrap_or(total.saturating_sub(1));
+            let e: u64 = b
+                .parse::<u64>()
+                .map(|v| v.min(total.saturating_sub(1)))
+                .unwrap_or(total.saturating_sub(1));
             (s.min(total), e.max(s).min(total.saturating_sub(1)))
         }
         _ => (0, total.saturating_sub(1)),
     };
     if start >= total && total > 0 {
         let resp = tiny_http::Response::empty(416).with_header(
-            tiny_http::Header::from_bytes("Content-Range", format!("bytes */{total}")).unwrap(),
+            tiny_http::Header::from_bytes("Content-Range", format!("bytes */{total}"))
+                .expect("cabecera HTTP ASCII válida"),
         );
         let _ = req.respond(resp);
         return;
@@ -309,16 +321,14 @@ fn serve_file(req: tiny_http::Request, path: &std::path::Path, mime: &str) {
     };
     let partial = start > 0 || end + 1 < total;
     let mut headers = vec![
-        tiny_http::Header::from_bytes("Content-Type", mime).unwrap(),
-        tiny_http::Header::from_bytes("Accept-Ranges", "bytes").unwrap(),
+        tiny_http::Header::from_bytes("Content-Type", mime).expect("cabecera HTTP ASCII válida"),
+        tiny_http::Header::from_bytes("Accept-Ranges", "bytes")
+            .expect("cabecera HTTP ASCII válida"),
     ];
     let code = if partial {
         headers.push(
-            tiny_http::Header::from_bytes(
-                "Content-Range",
-                format!("bytes {start}-{end}/{total}"),
-            )
-            .unwrap(),
+            tiny_http::Header::from_bytes("Content-Range", format!("bytes {start}-{end}/{total}"))
+                .expect("cabecera HTTP ASCII válida"),
         );
         206
     } else {
@@ -344,7 +354,8 @@ fn handle(req: tiny_http::Request, token: &str) {
         let body = games_json(token);
         let _ = req.respond(
             tiny_http::Response::from_string(body).with_header(
-                tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap(),
+                tiny_http::Header::from_bytes("Content-Type", "application/json")
+                    .expect("cabecera HTTP ASCII válida"),
             ),
         );
         return;
@@ -390,7 +401,7 @@ fn handle(req: tiny_http::Request, token: &str) {
 /// Arranca (o para, si ya corría) el servidor. Devuelve el estado.
 pub fn toggle() -> SrvInfo {
     {
-        let c = CTL.lock().unwrap();
+        let c = lock(&CTL);
         if c.running {
             drop(c);
             stop();
@@ -402,14 +413,14 @@ pub fn toggle() -> SrvInfo {
     let server = match tiny_http::Server::http(format!("0.0.0.0:{PORT}")) {
         Ok(s) => s,
         Err(e) => {
-            let mut c = CTL.lock().unwrap();
+            let mut c = lock(&CTL);
             c.error = e.to_string();
             drop(c);
             return status();
         }
     };
     {
-        let mut c = CTL.lock().unwrap();
+        let mut c = lock(&CTL);
         c.running = true;
         c.stop = false;
         c.ip = ip;
@@ -418,7 +429,7 @@ pub fn toggle() -> SrvInfo {
     }
     std::thread::spawn(move || {
         for req in server.incoming_requests() {
-            if CTL.lock().unwrap().stop {
+            if lock(&CTL).stop {
                 break;
             }
             // Petición señuelo interna para despertar el bucle al parar.
@@ -428,20 +439,20 @@ pub fn toggle() -> SrvInfo {
             }
             handle(req, &token);
         }
-        CTL.lock().unwrap().running = false;
+        lock(&CTL).running = false;
     });
     // Despertar provisional por si el puerto sigue abierto de antes: no-op.
     status()
 }
 
 fn stop() {
-    CTL.lock().unwrap().stop = true;
+    lock(&CTL).stop = true;
     // Señuelo para desbloquear incoming_requests().
     let url = format!("http://127.0.0.1:{PORT}/quit");
     let _ = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(2))
         .build()
         .and_then(|c| c.get(&url).send());
-    let mut c = CTL.lock().unwrap();
+    let mut c = lock(&CTL);
     c.running = false;
 }

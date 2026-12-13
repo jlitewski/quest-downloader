@@ -27,9 +27,8 @@ pub fn download_rift(
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) QD/1.0")
         .build()
         .map_err(|e| e.to_string())?;
-    let mani_url = format!(
-        "https://securecdn.oculus.com/binaries/download/?id={binary_id}&get_manifest=1"
-    );
+    let mani_url =
+        format!("https://securecdn.oculus.com/binaries/download/?id={binary_id}&get_manifest=1");
     let resp = http
         .get(&mani_url)
         .header("Cookie", cookie)
@@ -40,35 +39,31 @@ pub fn download_rift(
     if status != 200 || bytes.len() < 4 || &bytes[0..2] != b"PK" {
         let head = String::from_utf8_lossy(&bytes[..bytes.len().min(160)]).to_string();
         crate::meta_auth::note("rift", &format!("manifiesto HTTP {status}: {head}"));
-        return Err(format!("Manifiesto Rift: HTTP {status}. Reenlaza la sesión del navegador."));
+        return Err(format!(
+            "Manifiesto Rift: HTTP {status}. Reenlaza la sesión del navegador."
+        ));
     }
-    let mut zip =
-        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let mut manifest = String::new();
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
         if f.name().ends_with(".json") {
-            f.read_to_string(&mut manifest)
-                .map_err(|e| e.to_string())?;
+            f.read_to_string(&mut manifest).map_err(|e| e.to_string())?;
             break;
         }
     }
     if manifest.is_empty() {
         return Err("Manifiesto Rift vacío.".into());
     }
-    let v: serde_json::Value =
-        serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
-    let files = v
-        .get("files")
-        .and_then(|x| x.as_object())
-        .ok_or_else(|| {
-            let keys: Vec<String> = v
-                .as_object()
-                .map(|o| o.keys().cloned().collect())
-                .unwrap_or_default();
-            crate::meta_auth::note("rift", &format!("manifiesto sin files: {}", keys.join(",")));
-            "Manifiesto Rift con forma desconocida.".to_string()
-        })?;
+    let v: serde_json::Value = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
+    let files = v.get("files").and_then(|x| x.as_object()).ok_or_else(|| {
+        let keys: Vec<String> = v
+            .as_object()
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default();
+        crate::meta_auth::note("rift", &format!("manifiesto sin files: {}", keys.join(",")));
+        "Manifiesto Rift con forma desconocida.".to_string()
+    })?;
     let total: u64 = files.values().map(|f| u64f(f.get("size"))).sum();
     let mut done = 0u64;
     cb(0, total);
@@ -77,7 +72,7 @@ pub fn download_rift(
         if rel.contains("..") {
             continue;
         }
-        let dest = dest_dir.join(&rel.replace('/', &std::path::MAIN_SEPARATOR.to_string()));
+        let dest = dest_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
         if let Some(p) = dest.parent() {
             std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
@@ -91,20 +86,21 @@ pub fn download_rift(
             .unwrap_or_default()
             .iter()
             .filter_map(|s| {
-                s.as_array().and_then(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str())
-                        .find(|x| x.len() == 64)
-                        .map(|x| x.to_string())
-                })
-                .or_else(|| {
-                    if let Some(a) = s.as_str() {
-                        if a.len() == 64 {
-                            return Some(a.to_string());
+                s.as_array()
+                    .and_then(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str())
+                            .find(|x| x.len() == 64)
+                            .map(|x| x.to_string())
+                    })
+                    .or_else(|| {
+                        if let Some(a) = s.as_str() {
+                            if a.len() == 64 {
+                                return Some(a.to_string());
+                            }
                         }
-                    }
-                    None
-                })
+                        None
+                    })
             })
             .collect();
         for sha in segs {

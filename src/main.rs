@@ -7,6 +7,7 @@ mod browser;
 mod desktop;
 mod downloader;
 mod lang;
+mod lock;
 mod meta_auth;
 mod model;
 mod oculusdb;

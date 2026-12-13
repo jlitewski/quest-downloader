@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::lang::tr;
 use crate::model::{norm_name, AsyncMsg};
-use crate::{meta_auth, oculusdb, store};
+use crate::{meta_auth, store};
 
 impl App {
     pub(crate) fn do_sync(&mut self) {
@@ -60,20 +60,18 @@ impl App {
                     .collect();
                 ptx.send(AsyncMsg::ImportProgress(games)).ok();
             };
-            let r = (|| -> Result<Vec<meta_auth::LibGame>, String> {
-                crate::websess::login_interactive(&prog).map(|v| {
-                    v.into_iter()
-                        .map(|(id, name, cover)| meta_auth::LibGame {
-                            id,
-                            name,
-                            package: String::new(),
-                            publisher: String::new(),
-                            genres: String::new(),
-                            cover,
-                        })
-                        .collect()
-                })
-            })();
+            let r = crate::websess::login_interactive(&prog).map(|v| {
+                v.into_iter()
+                    .map(|(id, name, cover)| meta_auth::LibGame {
+                        id,
+                        name,
+                        package: String::new(),
+                        publisher: String::new(),
+                        genres: String::new(),
+                        cover,
+                    })
+                    .collect()
+            });
             tx.send(AsyncMsg::ImportOrders(r)).ok();
         });
     }
@@ -84,28 +82,35 @@ impl App {
             .iter()
             .map(|g| norm_name(&g.name))
             .collect();
-        let mut n = 0usize;
+        let mut fresh = Vec::new();
+        let mut ids = Vec::with_capacity(games.len());
         for g in games {
-            let name = if g.name.is_empty() { "?".into() } else { g.name.clone() };
-            let is_new = known.insert(norm_name(&name));
-            if is_new {
-                store::library_add(&store::Game {
-                    id: g.id.clone(),
-                    name,
-                    package: g.package.clone(),
-                    price: String::new(),
-                    size: String::new(),
-                    publisher: g.publisher.clone(),
-                    store_url: format!("https://www.meta.com/experiences/p/{}", g.id),
-                    owned: true,
-                    verified_at: 0,
-                    art_url: g.cover.clone(),
-                    info: serde_json::json!({ "genres": g.genres, "platform": "" }),
-                });
-                n += 1;
+            let name = if g.name.is_empty() {
+                "?".into()
+            } else {
+                g.name.clone()
+            };
+            ids.push(g.id.clone());
+            if !known.insert(norm_name(&name)) {
+                continue;
             }
-            store::library_set_owned(&g.id, true);
+            fresh.push(store::Game {
+                id: g.id.clone(),
+                name,
+                package: g.package.clone(),
+                price: String::new(),
+                size: String::new(),
+                publisher: g.publisher.clone(),
+                store_url: format!("https://www.meta.com/experiences/p/{}", g.id),
+                owned: true,
+                verified_at: 0,
+                art_url: g.cover.clone(),
+                info: serde_json::json!({ "genres": g.genres, "platform": "" }),
+            });
         }
+        let n = fresh.len();
+        store::library_add_batch(&fresh);
+        store::library_set_owned_batch(&ids, true);
         n
     }
 
@@ -119,7 +124,12 @@ impl App {
         self.verify_platforms();
     }
 
-    pub(crate) fn apply_sync(&mut self, alias: String, uid: String, games: Vec<meta_auth::LibGame>) {
+    pub(crate) fn apply_sync(
+        &mut self,
+        alias: String,
+        uid: String,
+        games: Vec<meta_auth::LibGame>,
+    ) {
         if uid.starts_with("ERR:") {
             self.syncing = false;
             // Ante el 500 no se reintenta solo: botón parpadeante de bypass.
@@ -138,10 +148,17 @@ impl App {
             store::set_setting("meta_user_id", &uid);
         }
         self.bypass_500 = false;
+        let mut fresh = Vec::with_capacity(games.len());
+        let mut ids = Vec::with_capacity(games.len());
         for g in &games {
-            let game = store::Game {
+            ids.push(g.id.clone());
+            fresh.push(store::Game {
                 id: g.id.clone(),
-                name: if g.name.is_empty() { "?".into() } else { g.name.clone() },
+                name: if g.name.is_empty() {
+                    "?".into()
+                } else {
+                    g.name.clone()
+                },
                 package: g.package.clone(),
                 price: String::new(),
                 size: String::new(),
@@ -150,52 +167,22 @@ impl App {
                 owned: false,
                 verified_at: 0,
                 art_url: String::new(),
-                    info: serde_json::json!({ "genres": g.genres }),
-            };
-            store::library_add(&game);
-            store::library_set_owned(&g.id, true);
+                info: serde_json::json!({ "genres": g.genres }),
+            });
         }
+        store::library_add_batch(&fresh);
+        store::library_set_owned_batch(&ids, true);
         // Sin auto-desmarque: el sync es parcial (primera página) y
         // desmarcaría juegos del bypass. Solo suma y confirma.
-        // Enriquecer precio/tamaño desde el catálogo público.
-        for g in games {
-            let row = store::library_all()
-                .into_iter()
-                .find(|r| r.id == g.id);
-            let needs = row.as_ref().map(|r| r.price.is_empty() || r.package.is_empty()).unwrap_or(false);
-            if !needs {
-                continue;
-            }
-            if let Ok(list) = oculusdb::search_store(&g.name, 10) {
-                if let Some(pick) = list.into_iter().find(|r| r.id == g.id) {
-                    let mut full = row.unwrap();
-                    if !pick.price.is_empty() {
-                        full.price = pick.price;
-                    }
-                    if !pick.size.is_empty() {
-                        full.size = pick.size;
-                    }
-                    if !pick.package.is_empty() {
-                        full.package = pick.package;
-                    }
-                    if !pick.publisher.is_empty() {
-                        full.publisher = pick.publisher;
-                    }
-                    if !pick.store_url.is_empty() {
-                        full.store_url = pick.store_url;
-                    }
-                    full.info = serde_json::json!({
-                        "genres": pick.genres, "image_url": pick.image_url,
-                        "platform": pick.platform,
-                    });
-                    store::library_add(&full);
-                }
-            }
-        }
+        //
+        // El enriquecimiento (precio/tamaño/paquete) va en segundo plano:
+        // hacer aquí una petición HTTP por juego congelaba la UI hasta que
+        // terminaba todo el catálogo.
         self.syncing = false;
         self.status.clear();
         self.refresh_library();
         self.ensure_covers();
+        self.verify_platforms();
     }
 
     pub(crate) fn do_unlink(&mut self) {
@@ -220,5 +207,4 @@ impl App {
             tx.send(AsyncMsg::Linked(meta_auth::sign_in())).ok();
         });
     }
-
 }

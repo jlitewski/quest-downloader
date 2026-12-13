@@ -8,12 +8,18 @@ const OCAPI: &str = "https://www.meta.com/ocapi/graphql";
 const ARTWORK_DOC: &str = "6549406941839522";
 const TIMEOUT: u64 = 25;
 
-fn client() -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(TIMEOUT))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) QD/1.0")
-        .build()
-        .expect("http client")
+fn client() -> &'static reqwest::blocking::Client {
+    // Un único pool para catálogo y carátulas: antes cada petición creaba su
+    // propio cliente y repetía el handshake TLS.
+    static HTTP: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    HTTP.get_or_init(|| {
+        reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(TIMEOUT))
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) QD/1.0")
+            .build()
+            // Fallo fatal del backend TLS: sin cliente HTTP no hay catálogo.
+            .expect("cliente HTTP de OculusDB")
+    })
 }
 
 #[derive(Clone, Debug, Default)]
@@ -48,7 +54,6 @@ pub fn search_store(query: &str, limit: usize) -> Result<Vec<StoreApp>, String> 
                 format!("%{:02X}", c as u8).chars().collect::<Vec<_>>()
             }
         })
-        .into_iter()
         .collect();
     if q.trim().is_empty() {
         return Ok(vec![]);
@@ -60,8 +65,17 @@ pub fn search_store(query: &str, limit: usize) -> Result<Vec<StoreApp>, String> 
         .json()
         .map_err(|e| e.to_string())?;
     let mut apps = vec![];
-    for a in raw.as_array().cloned().unwrap_or_default().into_iter().take(limit) {
-        let id = a.get("id").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default();
+    for a in raw
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .take(limit)
+    {
+        let id = a
+            .get("id")
+            .map(|v| v.to_string().trim_matches('"').to_string())
+            .unwrap_or_default();
         let canonical = s(a.get("canonicalName"));
         let store_url = if canonical.is_empty() {
             format!("https://www.meta.com/experiences/p/{id}")
@@ -69,11 +83,20 @@ pub fn search_store(query: &str, limit: usize) -> Result<Vec<StoreApp>, String> 
             format!("https://www.meta.com/experiences/{canonical}/{id}/")
         };
         let img = s(a.get("imageLink"));
-        let image_url = if img.starts_with('/') { format!("{OCULUSDB}{img}") } else { img };
+        let image_url = if img.starts_with('/') {
+            format!("{OCULUSDB}{img}")
+        } else {
+            img
+        };
         let genres = a
             .get("genre_names")
             .and_then(|v| v.as_array())
-            .map(|g| g.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
+            .map(|g| {
+                g.iter()
+                    .filter_map(|x| x.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
             .unwrap_or_default();
         apps.push(StoreApp {
             id,
@@ -212,33 +235,31 @@ pub fn artwork_list(app_id: &str) -> Vec<String> {
         .ok()
         .and_then(|r| r.json().ok())
         .unwrap_or(Value::Null);
-    let item = item.get("data").and_then(|d| d.get("item")).cloned().unwrap_or(Value::Null);
+    let item = item
+        .get("data")
+        .and_then(|d| d.get("item"))
+        .cloned()
+        .unwrap_or(Value::Null);
     if item.get("id").and_then(|v| v.as_str()).unwrap_or("") != app_id {
         return vec![];
     }
     let mut urls = vec![];
-    for k in ["cover_landscape_image", "hero", "cover_square_image", "icon_image"] {
-        if let Some(u) = item.get(k).and_then(|v| v.get("uri")).and_then(|v| v.as_str()) {
+    for k in [
+        "cover_landscape_image",
+        "hero",
+        "cover_square_image",
+        "icon_image",
+    ] {
+        if let Some(u) = item
+            .get(k)
+            .and_then(|v| v.get("uri"))
+            .and_then(|v| v.as_str())
+        {
             if !urls.contains(&u.to_string()) {
                 urls.push(u.to_string());
             }
         }
     }
-    urls
-}
-
-pub fn resolve_cover(id: &str, art_url: &str, image_url: &str) -> Vec<String> {
-    let mut urls = vec![];
-    for u in [
-        art_url.to_string(),
-        format!("{OCULUSDB}/cdn/images/{id}"),
-        image_url.to_string(),
-    ] {
-        if !u.is_empty() && !urls.contains(&u) {
-            urls.push(u);
-        }
-    }
-    urls.extend(artwork_list(id));
     urls
 }
 

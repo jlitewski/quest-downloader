@@ -29,10 +29,8 @@ impl Palette {
 fn card_hit_rects(card: egui::Rect) -> (egui::Rect, egui::Rect) {
     let isz = 30.0;
     let iy = card.max.y - 52.0 + 26.0 - isz / 2.0;
-    let web = egui::Rect::from_min_size(
-        egui::pos2(card.max.x - 8.0 - isz, iy),
-        egui::vec2(isz, isz),
-    );
+    let web =
+        egui::Rect::from_min_size(egui::pos2(card.max.x - 8.0 - isz, iy), egui::vec2(isz, isz));
     let dl = egui::Rect::from_min_size(
         egui::pos2(card.max.x - 8.0 - isz - 10.0 - isz, iy),
         egui::vec2(isz, isz),

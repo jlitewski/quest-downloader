@@ -56,7 +56,6 @@ impl App {
         });
     }
 
-
     pub(crate) fn ui_header(&mut self, ctx: &egui::Context, lang: &str) {
         // Cabecera + command bar
         egui::TopBottomPanel::top("header").show(ctx, |ui| {
@@ -93,24 +92,28 @@ impl App {
                     let _srv = crate::server::status();
                     // Botón Servidor visor oculto temporalmente (se reactiva más adelante).
                     if false {
-                    let srv = _srv;
-                    let srv_btn = if srv.running { tr(lang, "Detener") } else { tr(lang, "Iniciar") };
-                    let srv_tip = if srv.running {
-                        format!(
-                            "http://{}:{}  token {}",
-                            srv.ip,
-                            crate::server::PORT,
-                            srv.token
-                        )
-                    } else {
-                        srv.error.clone()
-                    };
-                    let srv_resp = ui
-                        .button(format!("{} {}", tr(lang, "Servidor visor"), srv_btn))
-                        .on_hover_text(srv_tip);
-                    if srv_resp.clicked() {
-                        crate::server::toggle();
-                    }
+                        let srv = _srv;
+                        let srv_btn = if srv.running {
+                            tr(lang, "Detener")
+                        } else {
+                            tr(lang, "Iniciar")
+                        };
+                        let srv_tip = if srv.running {
+                            format!(
+                                "http://{}:{}  token {}",
+                                srv.ip,
+                                crate::server::PORT,
+                                srv.token
+                            )
+                        } else {
+                            srv.error.clone()
+                        };
+                        let srv_resp = ui
+                            .button(format!("{} {}", tr(lang, "Servidor visor"), srv_btn))
+                            .on_hover_text(srv_tip);
+                        if srv_resp.clicked() {
+                            crate::server::toggle();
+                        }
                     }
                     let mut q = std::mem::take(&mut self.query);
                     let r = ui.add(
@@ -124,10 +127,11 @@ impl App {
                         self.do_search();
                     }
                     if self.bypass_500 {
-                        let on = (ui.ctx().input(|i| i.time) * 2.0) as u64 % 2 == 0;
-                        let label = egui::RichText::new(tr(lang, "Error 500, pulsa aquí para bypass"))
-                            .strong()
-                            .color(egui::Color32::WHITE);
+                        let on = ((ui.ctx().input(|i| i.time) * 2.0) as u64).is_multiple_of(2);
+                        let label =
+                            egui::RichText::new(tr(lang, "Error 500, pulsa aquí para bypass"))
+                                .strong()
+                                .color(egui::Color32::WHITE);
                         let btn = egui::Button::new(label).fill(if on {
                             egui::Color32::RED
                         } else {
@@ -142,12 +146,19 @@ impl App {
                 });
             });
             ui.horizontal(|ui| {
-                if ui.button(format!("⟳ {}", tr(lang, "Actualizar"))).on_hover_text(tr(lang, "Sincronizar (F5)")).clicked() {
+                if ui
+                    .button(format!("⟳ {}", tr(lang, "Actualizar")))
+                    .on_hover_text(tr(lang, "Sincronizar (F5)"))
+                    .clicked()
+                {
                     self.do_sync();
                 }
                 let sel = self.selected_game();
                 if ui
-                    .add_enabled(sel.is_some(), egui::Button::new(format!("⬇ {}", tr(lang, "Descargar"))))
+                    .add_enabled(
+                        sel.is_some(),
+                        egui::Button::new(format!("⬇ {}", tr(lang, "Descargar"))),
+                    )
                     .on_hover_text(tr(lang, "Descargar el juego seleccionado"))
                     .clicked()
                 {
@@ -155,12 +166,19 @@ impl App {
                         self.open_download_dialog(g);
                     }
                 }
-                if ui.button(format!("📂 {}", tr(lang, "Carpeta"))).on_hover_text(tr(lang, "Abrir carpeta de descargas")).clicked() {
+                if ui
+                    .button(format!("📂 {}", tr(lang, "Carpeta")))
+                    .on_hover_text(tr(lang, "Abrir carpeta de descargas"))
+                    .clicked()
+                {
                     std::fs::create_dir_all(store::download_dir()).ok();
                     open_folder(&store::download_dir());
                 }
                 if ui
-                    .add_enabled(self.selected.is_some(), egui::Button::new(format!("🗑 {}", tr(lang, "Eliminar"))))
+                    .add_enabled(
+                        self.selected.is_some(),
+                        egui::Button::new(format!("🗑 {}", tr(lang, "Eliminar"))),
+                    )
                     .on_hover_text(tr(lang, "Eliminar de la Biblioteca (Supr)"))
                     .clicked()
                 {
@@ -170,16 +188,27 @@ impl App {
         });
     }
 
-
     pub(crate) fn ui_nav(&mut self, ctx: &egui::Context, lang: &str, card: egui::Color32) {
         // Nav lateral
         egui::SidePanel::left("nav")
             .exact_width(196.0)
             .show(ctx, |ui| {
                 for (p, label, tip) in [
-                    (Page::Lib, format!("📚 {}", tr(lang, "Biblioteca")), tr(lang, "Tus juegos (Ctrl+2)")),
-                    (Page::Store, format!("🏬 {}", tr(lang, "Tienda")), tr(lang, "Buscar en la Store (Ctrl+1)")),
-                    (Page::Dl, format!("⬇ {}", tr(lang, "Descargas")), tr(lang, "Descargas en curso (Ctrl+3)")),
+                    (
+                        Page::Lib,
+                        format!("📚 {}", tr(lang, "Biblioteca")),
+                        tr(lang, "Tus juegos (Ctrl+2)"),
+                    ),
+                    (
+                        Page::Store,
+                        format!("🏬 {}", tr(lang, "Tienda")),
+                        tr(lang, "Buscar en la Store (Ctrl+1)"),
+                    ),
+                    (
+                        Page::Dl,
+                        format!("⬇ {}", tr(lang, "Descargas")),
+                        tr(lang, "Descargas en curso (Ctrl+3)"),
+                    ),
                 ] {
                     let mut text = label.to_string();
                     if p == Page::Dl {
@@ -190,9 +219,7 @@ impl App {
                             .filter(|j| {
                                 matches!(
                                     j.status,
-                                    JobStatus::Queued
-                                        | JobStatus::Downloading
-                                        | JobStatus::Paused
+                                    JobStatus::Queued | JobStatus::Downloading | JobStatus::Paused
                                 )
                             })
                             .count();
@@ -209,7 +236,11 @@ impl App {
                     }
                 }
                 ui.add_space(12.0);
-                ui.label(egui::RichText::new(tr(lang, "CUENTA")).small().color(egui::Color32::GRAY));
+                ui.label(
+                    egui::RichText::new(tr(lang, "CUENTA"))
+                        .small()
+                        .color(egui::Color32::GRAY),
+                );
                 ui.label(if self.account.is_empty() {
                     if meta_auth::is_linked() {
                         format!("● {}", tr(lang, "Vinculado"))
@@ -219,20 +250,18 @@ impl App {
                 } else {
                     format!("● {}", self.account)
                 });
-                let libs = store::library_all();
-                let n = libs.iter().filter(|g| g.owned).count();
+                let n = self.lib_owned;
                 ui.label(
                     egui::RichText::new(format!(
                         "{n} {} {} {}",
                         tr(lang, "de"),
-                        libs.len(),
+                        self.lib_total,
                         tr(lang, "vinculados")
                     ))
                     .small(),
                 );
             });
     }
-
 
     pub(crate) fn ui_inspector(&mut self, ctx: &egui::Context, lang: &str) {
         // Inspector
@@ -244,11 +273,46 @@ impl App {
                     ui.label(egui::RichText::new(&g.name).strong());
                     egui::Grid::new("insp-grid").num_columns(2).show(ui, |ui| {
                         for (k, v) in [
-                            (tr(lang, "Estado"), if g.owned { tr(lang, "Vinculado a tu cuenta") } else { tr(lang, "No vinculado") }),
-                            (tr(lang, "Precio"), if g.price.is_empty() { "?".to_string() } else { g.price.clone() }),
-                            (tr(lang, "Tamaño"), if g.size.is_empty() { "?".to_string() } else { g.size.clone() }),
-                            (tr(lang, "Editor"), if g.publisher.is_empty() { "?".to_string() } else { g.publisher.clone() }),
-                            (tr(lang, "Paquete"), if g.package.is_empty() { "?".to_string() } else { g.package.clone() }),
+                            (
+                                tr(lang, "Estado"),
+                                if g.owned {
+                                    tr(lang, "Vinculado a tu cuenta")
+                                } else {
+                                    tr(lang, "No vinculado")
+                                },
+                            ),
+                            (
+                                tr(lang, "Precio"),
+                                if g.price.is_empty() {
+                                    "?".to_string()
+                                } else {
+                                    g.price.clone()
+                                },
+                            ),
+                            (
+                                tr(lang, "Tamaño"),
+                                if g.size.is_empty() {
+                                    "?".to_string()
+                                } else {
+                                    g.size.clone()
+                                },
+                            ),
+                            (
+                                tr(lang, "Editor"),
+                                if g.publisher.is_empty() {
+                                    "?".to_string()
+                                } else {
+                                    g.publisher.clone()
+                                },
+                            ),
+                            (
+                                tr(lang, "Paquete"),
+                                if g.package.is_empty() {
+                                    "?".to_string()
+                                } else {
+                                    g.package.clone()
+                                },
+                            ),
                         ] {
                             ui.label(k);
                             ui.label(v);
@@ -259,14 +323,18 @@ impl App {
                         self.open_download_dialog(g);
                     }
                     if ui.button(tr(lang, "Abrir en la Store")).clicked() {
-                        open_url(&self.selected_game().map(|x| x.store_url).unwrap_or_default());
+                        open_url(
+                            &self
+                                .selected_game()
+                                .map(|x| x.store_url)
+                                .unwrap_or_default(),
+                        );
                     }
                 } else {
                     ui.label(tr(lang, "Selecciona un juego"));
                 }
             });
     }
-
 
     pub(crate) fn ui_status(&mut self, ctx: &egui::Context, lang: &str) {
         // Status bar
@@ -286,24 +354,27 @@ impl App {
                     if !self.status.is_empty() {
                         ui.label(egui::RichText::new(&self.status).strong());
                     } else {
-                    let libs = store::library_all();
-                    let n = libs.iter().filter(|g| g.owned).count();
-                    ui.label(format!(
-                        "{} · {} {} ({} {}) · {} {}",
-                        tr(lang, "Listo"),
-                        libs.len(),
-                        tr(lang, "juegos"),
-                        n,
-                        tr(lang, "vinculados"),
-                        self.ncols,
-                        tr(lang, "col")
-                    ));
+                        let n = self.lib_owned;
+                        ui.label(format!(
+                            "{} · {} {} ({} {}) · {} {}",
+                            tr(lang, "Listo"),
+                            self.lib_total,
+                            tr(lang, "juegos"),
+                            n,
+                            tr(lang, "vinculados"),
+                            self.ncols,
+                            tr(lang, "col")
+                        ));
                     }
                 } else {
                     let done: u64 = act.iter().map(|j| j.done).sum();
                     let tot: u64 = act.iter().map(|j| j.total).sum();
                     if tot > 0 {
-                        ui.label(format!("⬇ {} · {:.0} %", act[0].name, done as f64 / tot as f64 * 100.0));
+                        ui.label(format!(
+                            "⬇ {} · {:.0} %",
+                            act[0].name,
+                            done as f64 / tot as f64 * 100.0
+                        ));
                     } else {
                         ui.label(format!("⬇ {} {}", act.len(), tr(lang, "en curso…")));
                     }
@@ -316,6 +387,4 @@ impl App {
             });
         });
     }
-
-
 }

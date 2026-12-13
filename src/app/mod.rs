@@ -7,7 +7,7 @@ mod sync;
 use crate::desktop::{load_icon, load_ui_icon, setup_fonts};
 use crate::downloader::DownloadManager;
 use crate::lang::{eff_lang, set_cur_lang};
-use crate::model::{Cover, Page, AsyncMsg, PlanDlg};
+use crate::model::{AsyncMsg, Cover, Page, PlanDlg};
 use crate::{oculusdb, store};
 use eframe::egui;
 use std::collections::HashMap;
@@ -24,6 +24,13 @@ pub(crate) struct App {
     pub(crate) results: Vec<oculusdb::StoreApp>,
     pub(crate) searching: bool,
     pub(crate) syncing: bool,
+    pub(crate) verifying: bool,
+    pub(crate) verify_pending: bool,
+    pub(crate) covers_scan: bool,
+    pub(crate) lib_total: usize,
+    pub(crate) lib_owned: usize,
+    pub(crate) last_refresh: std::time::Instant,
+    pub(crate) dl_reported: std::collections::HashSet<String>,
     pub(crate) linking: bool,
     pub(crate) bypass_500: bool,
     pub(crate) pre_sync_owned: usize,
@@ -54,10 +61,10 @@ impl App {
         store::migrate_dirs();
         setup_fonts(&cc.egui_ctx);
         let (tx, rx) = mpsc::channel();
-        let app = Self {
+        let mut app = Self {
             page: Page::Lib,
             dm: Arc::new(DownloadManager::new()),
-            library: store::library_all(),
+            library: Vec::new(),
             covers: HashMap::new(),
             filter: String::new(),
             selected: None,
@@ -65,6 +72,13 @@ impl App {
             results: vec![],
             searching: false,
             syncing: false,
+            verifying: false,
+            verify_pending: false,
+            covers_scan: true,
+            lib_total: 0,
+            lib_owned: 0,
+            last_refresh: std::time::Instant::now(),
+            dl_reported: std::collections::HashSet::new(),
             linking: false,
             bypass_500: false,
             pre_sync_owned: 0,
@@ -100,6 +114,7 @@ impl App {
             lang: eff_lang(),
         };
         set_cur_lang(&app.lang);
+        app.refresh_library();
         app.ensure_covers();
         app
     }
@@ -116,9 +131,5 @@ pub(crate) fn run() -> eframe::Result<()> {
             .with_icon(load_icon()),
         ..Default::default()
     };
-    eframe::run_native(
-        "QD",
-        options,
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
-    )
+    eframe::run_native("QD", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }

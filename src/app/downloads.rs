@@ -20,6 +20,16 @@ impl App {
         std::thread::spawn(move || {
             let r = (|| -> Result<meta_auth::Plan, String> {
                 let token = meta_auth::profile_token()?;
+                // Sin entitlement, el CDN devuelve 404 y el fallo parecía mudo.
+                let uid = store::get_setting("meta_user_id");
+                if !uid.is_empty() {
+                    if let Some(false) = meta_auth::item_entitlement(&token, &uid, &id) {
+                        return Err(tr(
+                            &crate::cur_lang(),
+                            "Este juego no está en tu cuenta de Meta. Añádelo en la Meta Store antes de descargar.",
+                        ));
+                    }
+                }
                 meta_auth::plan(&token, &id)
             })();
             tx.send(AsyncMsg::Plan(id, r)).ok();
@@ -55,7 +65,8 @@ impl App {
                         )))
                         .ok();
                     })?;
-                    tx.send(AsyncMsg::RiftStatus(tr(&lang_c, "Rift descargado."))).ok();
+                    tx.send(AsyncMsg::RiftStatus(tr(&lang_c, "Rift descargado.")))
+                        .ok();
                     tx.send(AsyncMsg::RiftDone(())).ok();
                     return Ok(());
                 }
@@ -73,7 +84,10 @@ impl App {
                 if apk_plan {
                     std::fs::create_dir_all(folder.join(&obb)).ok();
                 }
-                oculusdb::save_json(&folder.join(format!("{}.json", app_c.id)), &to_store_app(&app_c));
+                oculusdb::save_json(
+                    &folder.join(format!("{}.json", app_c.id)),
+                    &to_store_app(&app_c),
+                );
                 for f in &files {
                     let mut name = std::path::Path::new(&f.name)
                         .file_name()
@@ -93,7 +107,8 @@ impl App {
                         folder.join(&obb).join(&name)
                     };
                     let jid = dm.add(&dm, format!("{} · {name}", plan.name), url, dest);
-                    tx.send(AsyncMsg::Linked(Ok(format!("JOB:{}:{jid}", app_c.id)))).ok();
+                    tx.send(AsyncMsg::Linked(Ok(format!("JOB:{}:{jid}", app_c.id))))
+                        .ok();
                 }
                 Ok(())
             })();
@@ -114,7 +129,10 @@ impl App {
                 }
                 AsyncMsg::Sync(alias, uid, games) => {
                     if uid.starts_with("ERR:") {
-                        crate::meta_auth::note("poll", &format!("sync ERR: {}", uid.chars().take(80).collect::<String>()));
+                        crate::meta_auth::note(
+                            "poll",
+                            &format!("sync ERR: {}", uid.chars().take(80).collect::<String>()),
+                        );
                     }
                     let n = games.len();
                     let err = uid.starts_with("ERR:");
@@ -165,8 +183,15 @@ impl App {
                     }
                     Err(e) => {
                         self.syncing = false;
-                        self.status = format!("{}: {}", tr(&lang, "Error importando"), e.chars().take(120).collect::<String>());
-                        crate::meta_auth::note("pedidos", &format!("fallo: {}", e.chars().take(160).collect::<String>()));
+                        self.status = format!(
+                            "{}: {}",
+                            tr(&lang, "Error importando"),
+                            e.chars().take(120).collect::<String>()
+                        );
+                        crate::meta_auth::note(
+                            "pedidos",
+                            &format!("fallo: {}", e.chars().take(160).collect::<String>()),
+                        );
                     }
                 },
                 AsyncMsg::RiftStatus(s) => {
@@ -176,6 +201,7 @@ impl App {
                     self.refresh_library();
                 }
                 AsyncMsg::PlatformDone((added, removed)) => {
+                    self.verifying = false;
                     self.refresh_library();
                     self.ensure_covers();
                     if added + removed > 0 {
@@ -185,7 +211,11 @@ impl App {
                         }
                         self.status = msg;
                     }
-                },
+                    if self.verify_pending {
+                        self.verify_pending = false;
+                        self.verify_platforms();
+                    }
+                }
                 AsyncMsg::Plan(id, r) => {
                     self.plan_pending = false;
                     match r {
@@ -193,7 +223,9 @@ impl App {
                             // Rellena el paquete en biblioteca si falta (importados de pedidos).
                             if !p.package.is_empty() {
                                 if let Some(pa) = self.plan_app.clone() {
-                                    if let Some(mut row) = store::library_all().into_iter().find(|x| x.id == pa.id) {
+                                    if let Some(mut row) =
+                                        store::library_all().into_iter().find(|x| x.id == pa.id)
+                                    {
                                         if row.package.is_empty() {
                                             row.package = p.package.clone();
                                             store::library_add(&row);
@@ -233,8 +265,7 @@ impl App {
                                 base_names.insert(f.name.clone());
                             }
                             let mut order: Vec<String> = vec![];
-                            let mut map: HashMap<String, Vec<meta_auth::PlanFile>> =
-                                HashMap::new();
+                            let mut map: HashMap<String, Vec<meta_auth::PlanFile>> = HashMap::new();
                             for f in p.optional.into_iter().filter(|f| is_lang_file(&f.name)) {
                                 let Some(key) = lang_detect(&f.name) else {
                                     // Localización compartida: parte de la base.
@@ -253,9 +284,7 @@ impl App {
                                 .into_iter()
                                 .filter_map(|k| map.remove(&k).map(|v| (false, k, v)))
                                 .collect();
-                            langs.sort_by(|a, b| {
-                                a.1.to_lowercase().cmp(&b.1.to_lowercase())
-                            });
+                            langs.sort_by_key(|x| x.1.to_lowercase());
                             let langs = langs;
                             if let Some(app) = self.plan_app.clone().filter(|a| a.id == id) {
                                 let _ = app;
@@ -272,8 +301,14 @@ impl App {
                             }
                             self.plan_app = None;
                         }
-                        Err(_) => {
+                        Err(e) => {
                             self.plan_dlg = None;
+                            self.status =
+                                format!("{}: {}", tr(&lang, "Error preparando la descarga"), e);
+                            crate::meta_auth::note(
+                                "plan",
+                                &format!("error: {}", e.chars().take(160).collect::<String>()),
+                            );
                         }
                     }
                     let _ = id;
@@ -299,42 +334,79 @@ impl App {
                     }
                     Err(e) => {
                         self.linking = false;
-                        if e.starts_with("DL:") {
-                            self.status.clear();
-                        } else {
-                            self.status = format!("{}: {}", tr(&lang, "Error al vincular"), e.chars().take(120).collect::<String>());
-                        }
                         if let Some(msg) = e.strip_prefix("DL:") {
-                            // error de descarga: modal simple
+                            // Error de plan/token/URL al preparar la descarga:
+                            // se queda visible en la barra de estado.
                             self.plan_dlg = None;
-                            egui::Window::new(tr(&lang, "Sin descarga"))
-                                .collapsible(false)
-                                .resizable(false)
-                                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                                .show(ctx, |ui| {
-                                    ui.label(msg);
-                                });
+                            self.status = format!(
+                                "{}: {}",
+                                tr(&lang, "Error al descargar"),
+                                msg.chars().take(160).collect::<String>()
+                            );
+                            crate::meta_auth::note(
+                                "descarga",
+                                &format!(
+                                    "error al preparar: {}",
+                                    msg.chars().take(160).collect::<String>()
+                                ),
+                            );
+                        } else {
+                            self.status = format!(
+                                "{}: {}",
+                                tr(&lang, "Error al vincular"),
+                                e.chars().take(120).collect::<String>()
+                            );
                         }
                     }
                 },
             }
         }
-        // cargar portadas ya en disco
-        for g in store::library_all() {
-            if !self.covers.contains_key(&g.id) {
-                let p = store::covers_dir().join(format!("{}.jpg", g.id));
-                if let Ok(bytes) = std::fs::read(&p) {
-                    self.load_cover(ctx, &g.id, &bytes);
-                }
+        // Refresco periódico mientras hay trabajo de fondo: los datos que
+        // llegan (precio, tamaño, plataforma) se ven sin consultar la BD en
+        // cada frame.
+        if (self.syncing || self.verifying)
+            && self.last_refresh.elapsed() >= std::time::Duration::from_millis(700)
+        {
+            self.last_refresh = std::time::Instant::now();
+            self.refresh_library();
+        }
+        // Portadas ya en disco: solo al cambiar la biblioteca, no cada frame.
+        if self.covers_scan {
+            self.covers_scan = false;
+            let pending: Vec<(String, Vec<u8>)> = self
+                .library
+                .iter()
+                .filter(|g| !self.covers.contains_key(&g.id))
+                .filter_map(|g| {
+                    let p = store::covers_dir().join(format!("{}.jpg", g.id));
+                    std::fs::read(&p).ok().map(|b| (g.id.clone(), b))
+                })
+                .collect();
+            for (id, bytes) in pending {
+                self.load_cover(ctx, &id, &bytes);
             }
         }
-        // repintar mientras haya descargas activas
-        let active = self
-            .dm
-            .snapshot()
-            .iter()
-            .any(|j| matches!(j.status, JobStatus::Queued | JobStatus::Downloading | JobStatus::Paused));
-        if active || self.searching || self.syncing || self.linking {
+        // Descargas activas + aviso del primer fallo de cada trabajo: el
+        // detalle completo queda en la página de Descargas.
+        let snap = self.dm.snapshot();
+        let mut active = false;
+        for j in &snap {
+            if matches!(
+                j.status,
+                JobStatus::Queued | JobStatus::Downloading | JobStatus::Paused
+            ) {
+                active = true;
+            }
+            if j.status == JobStatus::Error && self.dl_reported.insert(j.id.clone()) {
+                self.status = format!(
+                    "{}: {} ({})",
+                    tr(&lang, "Error al descargar"),
+                    j.name,
+                    j.error
+                );
+            }
+        }
+        if active || self.searching || self.syncing || self.linking || self.verifying {
             ctx.request_repaint();
         }
     }

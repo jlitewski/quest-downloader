@@ -44,7 +44,10 @@ pub(crate) fn game_platform(g: &store::Game) -> String {
 }
 
 pub(crate) fn norm_name(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 pub(crate) fn game_folder(name: &str) -> std::path::PathBuf {
@@ -79,8 +82,11 @@ pub(crate) fn has_apk(g: &store::Game) -> bool {
         }
         if let Ok(rd) = std::fs::read_dir(&dir) {
             if rd.flatten().map(|x| x.path()).any(|p| {
-                p.extension().and_then(|x| x.to_str()).map(|e| e.to_lowercase())
-                    == Some("zip".into()) && p.is_file()
+                p.extension()
+                    .and_then(|x| x.to_str())
+                    .map(|e| e.to_lowercase())
+                    == Some("zip".into())
+                    && p.is_file()
             }) {
                 return true;
             }
@@ -107,10 +113,25 @@ pub(crate) fn to_store_app(g: &store::Game) -> oculusdb::StoreApp {
         price: g.price.clone(),
         size: g.size.clone(),
         publisher: g.publisher.clone(),
-        genres: g.info.get("genres").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        genres: g
+            .info
+            .get("genres")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         store_url: g.store_url.clone(),
-        image_url: g.info.get("image_url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        platform: g.info.get("platform").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        image_url: g
+            .info
+            .get("image_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        platform: g
+            .info
+            .get("platform")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         owned: false,
     }
 }
@@ -124,4 +145,3 @@ pub(crate) fn mb(bytes: u64) -> String {
         format!("{:.1} MB", bytes as f64 / 1048576.0)
     }
 }
-

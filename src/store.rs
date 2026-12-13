@@ -65,7 +65,7 @@ fn user_base() -> PathBuf {
     }
     // Linux/macOS: XDG data dir o ~/.local/share.
     xdg_dir("XDG_DATA_HOME", ".local/share")
-        .unwrap_or_else(|| base_dir())
+        .unwrap_or_else(base_dir)
         .join("QD")
 }
 
@@ -192,8 +192,7 @@ fn conn() -> rusqlite::Result<Connection> {
     }
     // Mejor esfuerzo: una BD de solo lectura debe seguir siendo legible.
     let _ = cx.busy_timeout(std::time::Duration::from_secs(5));
-    let _: rusqlite::Result<String> =
-        cx.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0));
+    let _: rusqlite::Result<String> = cx.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0));
     let _ = cx.pragma_update(None, "synchronous", "NORMAL");
     cx.execute_batch(
         "CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
@@ -208,10 +207,22 @@ fn conn() -> rusqlite::Result<Connection> {
         .query_map([], |r| r.get(1))?
         .collect::<rusqlite::Result<_>>()?;
     for (name, ddl) in [
-        ("owned", "ALTER TABLE library ADD COLUMN owned INTEGER DEFAULT 0"),
-        ("verified_at", "ALTER TABLE library ADD COLUMN verified_at INTEGER DEFAULT 0"),
-        ("data", "ALTER TABLE library ADD COLUMN data TEXT DEFAULT ''"),
-        ("art_url", "ALTER TABLE library ADD COLUMN art_url TEXT DEFAULT ''"),
+        (
+            "owned",
+            "ALTER TABLE library ADD COLUMN owned INTEGER DEFAULT 0",
+        ),
+        (
+            "verified_at",
+            "ALTER TABLE library ADD COLUMN verified_at INTEGER DEFAULT 0",
+        ),
+        (
+            "data",
+            "ALTER TABLE library ADD COLUMN data TEXT DEFAULT ''",
+        ),
+        (
+            "art_url",
+            "ALTER TABLE library ADD COLUMN art_url TEXT DEFAULT ''",
+        ),
     ] {
         if !cols.iter().any(|c| c == name) {
             cx.execute_batch(ddl)?;
@@ -262,8 +273,7 @@ fn now() -> i64 {
         .unwrap_or(0)
 }
 
-pub fn library_add(game: &Game) {
-    let Ok(cx) = conn() else { return };
+fn upsert_game(cx: &Connection, game: &Game) {
     let prev: Option<(i64, i64, String, String)> = cx
         .query_row(
             "SELECT owned, verified_at, art_url, data FROM library WHERE id=?",
@@ -285,7 +295,11 @@ pub fn library_add(game: &Game) {
     if platform.is_empty() {
         platform = serde_json::from_str::<Value>(&prev_data)
             .ok()
-            .and_then(|v| v.get("platform").and_then(|x| x.as_str()).map(|s| s.to_string()))
+            .and_then(|v| {
+                v.get("platform")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+            })
             .unwrap_or_default();
     }
     let blob = serde_json::to_string(&serde_json::json!({
@@ -317,24 +331,44 @@ pub fn library_add(game: &Game) {
     .ok();
 }
 
-pub fn library_set_owned(app_id: &str, owned: bool) {
+pub fn library_add(game: &Game) {
     if let Ok(cx) = conn() {
-        cx.execute(
-            "UPDATE library SET owned=?, verified_at=? WHERE id=?",
-            params![owned as i64, now(), app_id],
-        )
-        .ok();
+        upsert_game(&cx, game);
     }
 }
 
-pub fn library_set_art(app_id: &str, url: &str) {
-    if let Ok(cx) = conn() {
-        cx.execute(
-            "UPDATE library SET art_url=? WHERE id=?",
-            params![url, app_id],
+/// Alta/actualización en lote con una sola conexión y transacción.
+///
+/// Cada `conn()` valida el esquema; con cientos de filas, abrir una conexión
+/// por juego bloqueaba la UI durante segundos.
+pub fn library_add_batch(games: &[Game]) {
+    if games.is_empty() {
+        return;
+    }
+    let Ok(mut cx) = conn() else { return };
+    let Ok(tx) = cx.transaction() else { return };
+    for game in games {
+        upsert_game(&tx, game);
+    }
+    tx.commit().ok();
+}
+
+/// Marca propiedad en lote con una sola conexión y transacción.
+pub fn library_set_owned_batch(ids: &[String], owned: bool) {
+    if ids.is_empty() {
+        return;
+    }
+    let Ok(mut cx) = conn() else { return };
+    let Ok(tx) = cx.transaction() else { return };
+    let t = now();
+    for id in ids {
+        tx.execute(
+            "UPDATE library SET owned=?, verified_at=? WHERE id=?",
+            params![owned as i64, t, id],
         )
         .ok();
     }
+    tx.commit().ok();
 }
 
 pub fn library_set_platform(app_id: &str, platform: &str) {
@@ -344,7 +378,9 @@ pub fn library_set_platform(app_id: &str, platform: &str) {
 pub fn library_set_info(app_id: &str, key: &str, value: &str) {
     if let Ok(cx) = conn() {
         let data: String = cx
-            .query_row("SELECT data FROM library WHERE id=?", [app_id], |r| r.get(0))
+            .query_row("SELECT data FROM library WHERE id=?", [app_id], |r| {
+                r.get(0)
+            })
             .unwrap_or_default();
         let mut v: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
         if let Some(o) = v.as_object_mut() {

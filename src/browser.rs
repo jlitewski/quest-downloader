@@ -68,9 +68,13 @@ pub enum DefaultBrowser {
 }
 
 #[cfg(windows)]
-fn reg_sz(hive: windows::Win32::System::Registry::HKEY, subkey: &str, value: Option<&str>) -> Option<String> {
-    use windows::Win32::System::Registry::*;
+fn reg_sz(
+    hive: windows::Win32::System::Registry::HKEY,
+    subkey: &str,
+    value: Option<&str>,
+) -> Option<String> {
     use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::*;
     let sub: Vec<u16> = subkey.encode_utf16().chain([0]).collect();
     unsafe {
         let mut h = HKEY::default();
@@ -309,11 +313,7 @@ pub(crate) fn launch_chromium_headless(
         .spawn()
 }
 
-fn launch_firefox(
-    exe: &str,
-    port: u16,
-    profile: &std::path::Path,
-) -> std::io::Result<Child> {
+fn launch_firefox(exe: &str, port: u16, profile: &std::path::Path) -> std::io::Result<Child> {
     // Sin URL: la navegación la ordena BiDi (una sola ventana).
     launch_firefox_url(exe, port, profile, "about:blank", false)
 }
@@ -346,7 +346,9 @@ fn bidi_cmd(
     params: &str,
     deadline: Instant,
 ) -> Result<serde_json::Value, String> {
-    ws.send_text(&format!(r#"{{"id":{id},"method":"{method}","params":{params}}}"#))?;
+    ws.send_text(&format!(
+        r#"{{"id":{id},"method":"{method}","params":{params}}}"#
+    ))?;
     loop {
         if Instant::now() > deadline {
             return Err("BiDi: sin respuesta.".into());
@@ -356,8 +358,7 @@ fn bidi_cmd(
             Err(e) if is_bidi_timeout(&e) => continue,
             Err(e) => return Err(e),
         };
-        let v: serde_json::Value =
-            serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
         if v.get("id").and_then(|x| x.as_u64()) == Some(id as u64) {
             return Ok(v);
         }
@@ -393,7 +394,7 @@ fn bidi_wait(port: u16, deadline: Instant, url: &str) -> Result<String, String> 
             return Err("BiDi: sin respuesta.".into());
         }
         match Ws::connect("127.0.0.1", port, "/session") {
-            Ok(mut w) => {
+            Ok(w) => {
                 w.stream
                     .set_read_timeout(Some(Duration::from_secs(1)))
                     .map_err(|e| e.to_string())?;
@@ -402,7 +403,13 @@ fn bidi_wait(port: u16, deadline: Instant, url: &str) -> Result<String, String> 
             Err(_) => std::thread::sleep(Duration::from_millis(500)),
         }
     };
-    let r = bidi_cmd(&mut ws, 1, "session.new", r#"{"capabilities":{}}"#, deadline)?;
+    let r = bidi_cmd(
+        &mut ws,
+        1,
+        "session.new",
+        r#"{"capabilities":{}}"#,
+        deadline,
+    )?;
     if !bidi_ok(&r) {
         return Err("BiDi: sesión no creada.".into());
     }
@@ -459,17 +466,13 @@ fn bidi_wait(port: u16, deadline: Instant, url: &str) -> Result<String, String> 
             Err(e) if is_bidi_timeout(&e) => continue,
             Err(e) => return Err(e),
         };
-        let ev: serde_json::Value =
-            serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+        let ev: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
         if ev.get("type").and_then(|t| t.as_str()) != Some("event") {
             continue;
         }
         let params = ev.get("params").cloned().unwrap_or(serde_json::Value::Null);
         let mut urls = vec![
-            params
-                .get("url")
-                .and_then(|u| u.as_str())
-                .unwrap_or(""),
+            params.get("url").and_then(|u| u.as_str()).unwrap_or(""),
             params
                 .get("request")
                 .and_then(|r| r.get("url"))
@@ -509,7 +512,7 @@ impl Bidi {
                 return Err("BiDi: sin respuesta.".into());
             }
             match Ws::connect("127.0.0.1", port, "/session") {
-                Ok(mut w) => {
+                Ok(w) => {
                     w.stream
                         .set_read_timeout(Some(Duration::from_secs(1)))
                         .map_err(|e| e.to_string())?;
@@ -518,7 +521,13 @@ impl Bidi {
                 Err(_) => std::thread::sleep(Duration::from_millis(500)),
             }
         };
-        let r = bidi_cmd(&mut ws, 1, "session.new", r#"{"capabilities":{}}"#, deadline)?;
+        let r = bidi_cmd(
+            &mut ws,
+            1,
+            "session.new",
+            r#"{"capabilities":{}}"#,
+            deadline,
+        )?;
         if !bidi_ok(&r) {
             return Err("BiDi: sesión no creada.".into());
         }
@@ -618,7 +627,10 @@ impl Bidi {
             // sesión: se trata como valor vacío.
             return Ok(serde_json::Value::Null);
         }
-        Ok(result.get("value").cloned().unwrap_or(serde_json::Value::Null))
+        Ok(result
+            .get("value")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null))
     }
 
     pub(crate) fn eval_string(&mut self, expression: &str) -> String {
@@ -688,19 +700,25 @@ pub fn login(
                 Ok(mut child) => {
                     center_window(child.id());
                     match bidi_wait(port, deadline, confirm) {
-                    Ok(url) => {
-                        crate::meta_auth::note("sso", "callback ok (Firefox)");
-                        Ok((child, url))
-                    }
-                    Err(e) => {
-                        crate::meta_auth::note("sso", &format!("BiDi fallo: {e}; reintento Edge"));
-                        let _ = child.kill();
-                        edge_login(confirm, port, profile, deadline)
-                    }
+                        Ok(url) => {
+                            crate::meta_auth::note("sso", "callback ok (Firefox)");
+                            Ok((child, url))
+                        }
+                        Err(e) => {
+                            crate::meta_auth::note(
+                                "sso",
+                                &format!("BiDi fallo: {e}; reintento Edge"),
+                            );
+                            let _ = child.kill();
+                            edge_login(confirm, port, profile, deadline)
+                        }
                     }
                 }
                 Err(e) => {
-                    crate::meta_auth::note("sso", &format!("lanzar Firefox fallo: {e}; reintento Edge"));
+                    crate::meta_auth::note(
+                        "sso",
+                        &format!("lanzar Firefox fallo: {e}; reintento Edge"),
+                    );
                     edge_login(confirm, port, profile, deadline)
                 }
             }
@@ -711,19 +729,25 @@ pub fn login(
                 Ok(mut child) => {
                     center_window(child.id());
                     match wait_callback(port, deadline) {
-                    Ok(url) => {
-                        crate::meta_auth::note("sso", "callback ok (Chromium)");
-                        Ok((child, url))
-                    }
-                    Err(e) => {
-                        crate::meta_auth::note("sso", &format!("CDP fallo: {e}; reintento Edge"));
-                        let _ = child.kill();
-                        edge_login(confirm, port, profile, deadline)
-                    }
+                        Ok(url) => {
+                            crate::meta_auth::note("sso", "callback ok (Chromium)");
+                            Ok((child, url))
+                        }
+                        Err(e) => {
+                            crate::meta_auth::note(
+                                "sso",
+                                &format!("CDP fallo: {e}; reintento Edge"),
+                            );
+                            let _ = child.kill();
+                            edge_login(confirm, port, profile, deadline)
+                        }
                     }
                 }
                 Err(e) => {
-                    crate::meta_auth::note("sso", &format!("lanzar Chromium fallo: {e}; reintento Edge"));
+                    crate::meta_auth::note(
+                        "sso",
+                        &format!("lanzar Chromium fallo: {e}; reintento Edge"),
+                    );
                     edge_login(confirm, port, profile, deadline)
                 }
             }

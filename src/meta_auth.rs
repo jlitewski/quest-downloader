@@ -122,16 +122,20 @@ fn chrono_now() -> String {
 // --- DPAPI (sin dependencias extra) ---
 
 fn m(lang: &str, es: &str, en: &str) -> String {
-    if lang == "en" { en.into() } else { es.into() }
+    if lang == "en" {
+        en.into()
+    } else {
+        es.into()
+    }
 }
 
 #[cfg(windows)]
 pub(crate) fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
-    use windows::Win32::Foundation::{HLOCAL, LocalFree};
-    use windows::Win32::Security::Cryptography::{
-        CRYPT_INTEGER_BLOB, CryptProtectData, CryptUnprotectData,
-    };
     use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{
+        CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB,
+    };
     let mut src_vec = data.to_vec();
     let src = CRYPT_INTEGER_BLOB {
         cbData: src_vec.len() as u32,
@@ -148,8 +152,7 @@ pub(crate) fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
     if r.is_err() {
         return Err(m(&crate::cur_lang(), "DPAPI falló", "DPAPI failed").into());
     }
-    let bytes =
-        unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec() };
+    let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec() };
     unsafe {
         let _ = LocalFree(HLOCAL(out.pbData as *mut std::ffi::c_void));
     }
@@ -236,7 +239,10 @@ pub fn save_tokens(tokens: &serde_json::Value) -> Result<(), String> {
     }
     let enc = dpapi(&raw, true)?;
     #[cfg(target_os = "linux")]
-    note("keyring", "llavero no disponible: tokens en data/meta.bin (0600)");
+    note(
+        "keyring",
+        "llavero no disponible: tokens en data/meta.bin (0600)",
+    );
     if let Some(p) = store_path().parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
@@ -302,7 +308,7 @@ pub fn is_linked() -> bool {
             .is_some();
         let linked = in_keyring || store_path().exists();
         mark_linked(linked);
-        return linked;
+        linked
     }
     #[cfg(not(target_os = "linux"))]
     store_path().exists()
@@ -336,12 +342,19 @@ pub fn profile_token() -> Result<String, String> {
 
 // --- Peticiones a Meta ---
 
-fn client() -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .user_agent("QD/1.0")
-        .build()
-        .expect("http client")
+fn client() -> &'static reqwest::blocking::Client {
+    // Reutiliza el pool TLS/HTTP: crear un cliente por petición multiplicaba
+    // el coste de sync/verificación (decenas de llamadas seguidas).
+    static HTTP: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    HTTP.get_or_init(|| {
+        reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .user_agent("QD/1.0")
+            .build()
+            // Si el backend TLS no inicializa no hay forma de continuar: es
+            // un fallo fatal de arranque, no un error recuperable por llamada.
+            .expect("cliente HTTP de Meta")
+    })
 }
 
 pub fn post(url: &str, fields: &[(&str, &str)], step: &str) -> Result<serde_json::Value, String> {
@@ -354,7 +367,14 @@ pub fn post(url: &str, fields: &[(&str, &str)], step: &str) -> Result<serde_json
         Ok(r) => r,
         Err(e) => {
             log(step, "red", "-");
-            return Err(format!("{step}: {} ({e})", m(&crate::cur_lang(), "Meta no respondió", "Meta did not respond")));
+            return Err(format!(
+                "{step}: {} ({e})",
+                m(
+                    &crate::cur_lang(),
+                    "Meta no respondió",
+                    "Meta did not respond"
+                )
+            ));
         }
     };
     let status = resp.status().as_u16();
@@ -373,7 +393,12 @@ pub fn post(url: &str, fields: &[(&str, &str)], step: &str) -> Result<serde_json
     let bad = !data.is_object() || data.get("error").is_some() || data.get("errors").is_some();
     if bad && code == "190" {
         return Err(format!(
-            "{step}: {}", m(&crate::cur_lang(), "tu sesión de Meta caducó. Desvincula y vuelve a vincular.", "your Meta session expired. Unlink and link again.")
+            "{step}: {}",
+            m(
+                &crate::cur_lang(),
+                "tu sesión de Meta caducó. Desvincula y vuelve a vincular.",
+                "your Meta session expired. Unlink and link again."
+            )
         ));
     }
     if bad && status == 500 {
@@ -383,16 +408,35 @@ pub fn post(url: &str, fields: &[(&str, &str)], step: &str) -> Result<serde_json
     }
     if bad {
         return Err(format!(
-            "{step}: {} (http={status}, code={code}). {}", m(&crate::cur_lang(), "Meta rechazó la petición", "Meta rejected the request"), m(&crate::cur_lang(), "Desvincula y vuelve a vincular.", "Unlink and link again.")
+            "{step}: {} (http={status}, code={code}). {}",
+            m(
+                &crate::cur_lang(),
+                "Meta rechazó la petición",
+                "Meta rejected the request"
+            ),
+            m(
+                &crate::cur_lang(),
+                "Desvincula y vuelve a vincular.",
+                "Unlink and link again."
+            )
         ));
     }
     Ok(data)
 }
 
-pub fn query(token: &str, doc: &str, variables: &str, step: &str) -> Result<serde_json::Value, String> {
+pub fn query(
+    token: &str,
+    doc: &str,
+    variables: &str,
+    step: &str,
+) -> Result<serde_json::Value, String> {
     post(
         GRAPH,
-        &[("access_token", token), ("doc_id", doc), ("variables", variables)],
+        &[
+            ("access_token", token),
+            ("doc_id", doc),
+            ("variables", variables),
+        ],
         step,
     )
 }
@@ -426,20 +470,24 @@ fn quest_app(item: &serde_json::Value) -> bool {
         .get("platform")
         .and_then(|p| p.as_str())
         .or_else(|| {
-            binary.and_then(|b| b.get("platform")).and_then(|p| p.as_str())
+            binary
+                .and_then(|b| b.get("platform"))
+                .and_then(|p| p.as_str())
         })
         .unwrap_or("")
         .to_uppercase();
-    let devices: Vec<String> = ["supported_hmd_platforms", "supported_hmd_types", "targeted_devices"]
-        .iter()
-        .filter_map(|k| item.get(*k))
-        .filter_map(|v| v.as_array())
-        .flatten()
-        .filter_map(|d| d.as_str().map(|s| s.to_uppercase()))
-        .collect();
-    let quest = devices
-        .iter()
-        .any(|d| QUEST.iter().any(|q| d.contains(q)));
+    let devices: Vec<String> = [
+        "supported_hmd_platforms",
+        "supported_hmd_types",
+        "targeted_devices",
+    ]
+    .iter()
+    .filter_map(|k| item.get(*k))
+    .filter_map(|v| v.as_array())
+    .flatten()
+    .filter_map(|d| d.as_str().map(|s| s.to_uppercase()))
+    .collect();
+    let quest = devices.iter().any(|d| QUEST.iter().any(|q| d.contains(q)));
     platform == "ANDROID_6DOF"
         || (platform == "ANDROID" && quest)
         || (platform.is_empty()
@@ -468,7 +516,11 @@ pub fn fetch_library(token: &str) -> Result<(String, String, Vec<LibGame>), Stri
         .and_then(|u| u.get("active_entitlements"))
         .or_else(|| viewer.and_then(|v| v.get("active_entitlements")));
     let Some(conn) = conn else {
-        return Err(m(&crate::cur_lang(), "Meta no devolvió tu biblioteca. Vuelve a vincular.", "Meta did not return your library. Link again.").into());
+        return Err(m(
+            &crate::cur_lang(),
+            "Meta no devolvió tu biblioteca. Vuelve a vincular.",
+            "Meta did not return your library. Link again.",
+        ));
     };
     let items: Vec<serde_json::Value> = nodes(conn)
         .into_iter()
@@ -520,7 +572,11 @@ pub fn fetch_library(token: &str) -> Result<(String, String, Vec<LibGame>), Stri
         .to_string();
     let uid = user
         .and_then(|u| u.get("id"))
-        .and_then(|v| v.as_str().map(|s| s.to_string()).or_else(|| v.as_u64().map(|n| n.to_string())))
+        .and_then(|v| {
+            v.as_str()
+                .map(|s| s.to_string())
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })
         .unwrap_or_default();
     Ok((alias, uid, games))
 }
@@ -528,7 +584,12 @@ pub fn fetch_library(token: &str) -> Result<(String, String, Vec<LibGame>), Stri
 pub fn item_entitlement(token: &str, user_id: &str, app_id: &str) -> Option<bool> {
     let url = format!("https://graph.oculus.com/{app_id}/verify_entitlement");
     let step = format!("juego {app_id}");
-    let resp = post(&url, &[("access_token", token), ("user_id", user_id)], &step).ok()?;
+    let resp = post(
+        &url,
+        &[("access_token", token), ("user_id", user_id)],
+        &step,
+    )
+    .ok()?;
     match resp.get("success") {
         Some(serde_json::Value::Bool(true)) => Some(true),
         Some(serde_json::Value::Bool(false)) => Some(false),
@@ -589,14 +650,15 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
         .iter()
         .filter_map(|k| node.get(*k))
         .flat_map(nodes)
-        .filter(|b| {
-            b.get("__typename").and_then(|t| t.as_str()) == Some("PCBinary")
-        })
+        .filter(|b| b.get("__typename").and_then(|t| t.as_str()) == Some("PCBinary"))
         .collect();
     pcbs.sort_by_key(|b| {
         std::cmp::Reverse(
             b.get("version_code")
-                .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
                 .unwrap_or(0),
         )
     });
@@ -606,9 +668,8 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
             .and_then(|c| c.get("nodes"))
             .and_then(|n| n.as_array())
             .map(|a| {
-                a.iter().any(|c| {
-                    c.get("channel_name").and_then(|x| x.as_str()) == Some("LIVE")
-                })
+                a.iter()
+                    .any(|c| c.get("channel_name").and_then(|x| x.as_str()) == Some("LIVE"))
             })
             .unwrap_or(false)
     });
@@ -630,11 +691,19 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
             }
             let binary = serde_json::Value::Object(binary);
             if binary.get("platform").and_then(|p| p.as_str()) != Some("PC") {
-                return Err(m(&crate::cur_lang(), "Lo que devolvió Meta no es un build de PC.", "What Meta returned is not a PC build.").into());
+                return Err(m(
+                    &crate::cur_lang(),
+                    "Lo que devolvió Meta no es un build de PC.",
+                    "What Meta returned is not a PC build.",
+                ));
             }
             let fname = str_of(binary.get("file_name"));
             if fname.is_empty() || str_of(binary.get("uri")).is_empty() {
-                return Err(m(&crate::cur_lang(), "Meta no devolvió ZIP descargable.", "Meta did not return a downloadable ZIP.").into());
+                return Err(m(
+                    &crate::cur_lang(),
+                    "Meta no devolvió ZIP descargable.",
+                    "Meta did not return a downloadable ZIP.",
+                ));
             }
             return Ok(Plan {
                 name: application
@@ -670,9 +739,16 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
         if listing.get("id").and_then(|v| v.as_str()).unwrap_or("") != app_id
             || !quest_app(&listing)
         {
-            return Err(m(&crate::cur_lang(), "Meta no devolvió un build de Quest para este juego.", "Meta did not return a Quest build for this game.").into());
+            return Err(m(
+                &crate::cur_lang(),
+                "Meta no devolvió un build de Quest para este juego.",
+                "Meta did not return a Quest build for this game.",
+            ));
         }
-        released = listing.get("latest_supported_binary").cloned().unwrap_or(serde_json::Value::Null);
+        released = listing
+            .get("latest_supported_binary")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
         application = listing;
     }
     let mut builds: Vec<serde_json::Value> = ["primary_binaries", "binaries"]
@@ -688,12 +764,18 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
         std::cmp::Reverse(
             b.get("version_code")
                 .or_else(|| b.get("versionCode"))
-                .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
                 .unwrap_or(0),
         )
     });
     if released.get("id").is_some() {
-        let rid = released.get("id").cloned().unwrap_or(serde_json::Value::Null);
+        let rid = released
+            .get("id")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
         let current = builds
             .iter()
             .find(|b| b.get("id") == Some(&rid))
@@ -713,9 +795,17 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
         builds = std::iter::once(merged_v).chain(rest).collect();
     }
     let Some(selected) = builds.into_iter().next() else {
-        return Err(m(&crate::cur_lang(), "Meta no devolvió ningún build descargable de Quest.", "Meta did not return any downloadable Quest build.").into());
+        return Err(m(
+            &crate::cur_lang(),
+            "Meta no devolvió ningún build descargable de Quest.",
+            "Meta did not return any downloadable Quest build.",
+        ));
     };
-    let sid = selected.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let sid = selected
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let vars = serde_json::json!({ "binaryID": sid }).to_string();
     let detail = query(token, "4734929166632773", &vars, &step)?
         .get("data")
@@ -736,7 +826,11 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
             .unwrap_or("")
             .is_empty()
     {
-        return Err(m(&crate::cur_lang(), "Lo que devolvió Meta no es un APK de Quest.", "What Meta returned is not a Quest APK.").into());
+        return Err(m(
+            &crate::cur_lang(),
+            "Lo que devolvió Meta no es un APK de Quest.",
+            "What Meta returned is not a Quest APK.",
+        ));
     }
     let mut files = vec![mk(
         str_of(binary.get("id")),
@@ -756,11 +850,21 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
             ));
         }
     }
-    let assets_node = binary.get("asset_files").cloned().unwrap_or(serde_json::Value::Null);
+    let assets_node = binary
+        .get("asset_files")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
     let assets = nodes(&assets_node);
-    let count = assets_node.get("count").and_then(|c| c.as_u64()).unwrap_or(0);
+    let count = assets_node
+        .get("count")
+        .and_then(|c| c.as_u64())
+        .unwrap_or(0);
     if count > assets.len() as u64 {
-        return Err(m(&crate::cur_lang(), "Meta devolvió una lista incompleta; no se descarga nada.", "Meta returned an incomplete list; nothing will be downloaded.").into());
+        return Err(m(
+            &crate::cur_lang(),
+            "Meta devolvió una lista incompleta; no se descarga nada.",
+            "Meta returned an incomplete list; nothing will be downloaded.",
+        ));
     }
     let mut optional = vec![];
     for a in assets {
@@ -812,7 +916,13 @@ pub fn delivery_token(profile: &str) -> Result<String, String> {
     r.get("access_token")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
-        .ok_or_else(|| m(&crate::cur_lang(), "Meta no devolvió el token de descarga. Vuelve a vincular.", "Meta did not return the download token. Link again."))
+        .ok_or_else(|| {
+            m(
+                &crate::cur_lang(),
+                "Meta no devolvió el token de descarga. Vuelve a vincular.",
+                "Meta did not return the download token. Link again.",
+            )
+        })
 }
 
 fn enc(v: &str) -> String {
@@ -857,7 +967,11 @@ pub fn file_url(file: &PlanFile, token: &str) -> Result<String, String> {
         return Ok(file.uri.clone());
     }
     if !file.id.chars().all(|c| c.is_ascii_digit()) || file.id.is_empty() {
-        return Err(m(&crate::cur_lang(), "Meta devolvió un id de archivo inválido.", "Meta returned an invalid file id.").into());
+        return Err(m(
+            &crate::cur_lang(),
+            "Meta devolvió un id de archivo inválido.",
+            "Meta returned an invalid file id.",
+        ));
     }
     Ok(format!(
         "https://securecdn.oculus.com/binaries/download/?id={}&access_token={}",
@@ -899,7 +1013,6 @@ pub(crate) fn edge_path() -> Result<String, String> {
             "Instala Chrome, Chromium o Edge para vincular la cuenta.",
             "Install Chrome, Chromium or Edge to link the account.",
         )
-        .into()
     })
 }
 
@@ -917,13 +1030,14 @@ impl Ws {
             std::time::SystemTime::now().hash(&mut h);
             base64_key(h.finish())
         };
-        let mut stream =
-            TcpStream::connect((host, port)).map_err(|e| format!("DevTools: {e}"))?;
+        let mut stream = TcpStream::connect((host, port)).map_err(|e| format!("DevTools: {e}"))?;
         let req = format!(
             "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\n\
              Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
         );
-        stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+        stream
+            .write_all(req.as_bytes())
+            .map_err(|e| e.to_string())?;
         let mut resp = vec![0u8; 4096];
         let mut got = 0usize;
         loop {
@@ -938,7 +1052,11 @@ impl Ws {
         }
         let head = String::from_utf8_lossy(&resp[..got]);
         if !head.lines().next().unwrap_or("").contains(" 101 ") {
-            return Err(m(&crate::cur_lang(), "Las DevTools de Edge rechazaron la conexión.", "Edge DevTools rejected the connection.").into());
+            return Err(m(
+                &crate::cur_lang(),
+                "Las DevTools de Edge rechazaron la conexión.",
+                "Edge DevTools rejected the connection.",
+            ));
         }
         Ok(Self { stream })
     }
@@ -947,7 +1065,12 @@ impl Ws {
         let data = text.as_bytes();
         let mut frame = vec![0x81u8];
         // Máscara obligatoria del cliente.
-        let mask = [(data.len() as u8).wrapping_mul(31).wrapping_add(17), 0x5A, 0xA5, 0x3C];
+        let mask = [
+            (data.len() as u8).wrapping_mul(31).wrapping_add(17),
+            0x5A,
+            0xA5,
+            0x3C,
+        ];
         if data.len() < 126 {
             frame.push(0x80 | data.len() as u8);
         } else if data.len() < 65536 {
@@ -958,11 +1081,7 @@ impl Ws {
             frame.extend_from_slice(&(data.len() as u64).to_be_bytes());
         }
         frame.extend_from_slice(&mask);
-        frame.extend(
-            data.iter()
-                .enumerate()
-                .map(|(i, b)| b ^ mask[i % 4]),
-        );
+        frame.extend(data.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
         self.stream.write_all(&frame).map_err(|e| e.to_string())
     }
 
@@ -971,7 +1090,13 @@ impl Ws {
         loop {
             let (fin, opcode, payload) = self.recv_frame()?;
             match opcode {
-                0x8 => return Err(m(&crate::cur_lang(), "La ventana de Meta se cerró antes de terminar.", "The Meta window closed before finishing.").into()),
+                0x8 => {
+                    return Err(m(
+                        &crate::cur_lang(),
+                        "La ventana de Meta se cerró antes de terminar.",
+                        "The Meta window closed before finishing.",
+                    ))
+                }
                 0x9 => {
                     // pong
                     let mut pong = vec![0x8Au8, payload.len() as u8];
@@ -988,7 +1113,13 @@ impl Ws {
                 break;
             }
         }
-        String::from_utf8(out).map_err(|_| m(&crate::cur_lang(), "Respuesta inválida.", "Invalid response.").into())
+        String::from_utf8(out).map_err(|_| {
+            m(
+                &crate::cur_lang(),
+                "Respuesta inválida.",
+                "Invalid response.",
+            )
+        })
     }
 
     fn rd(&mut self, n: usize) -> Result<Vec<u8>, String> {
@@ -996,7 +1127,13 @@ impl Ws {
         let mut got = 0;
         while got < n {
             match self.stream.read(&mut buf[got..]) {
-                Ok(0) => return Err(m(&crate::cur_lang(), "La ventana de Meta se cerró.", "The Meta window closed.").into()),
+                Ok(0) => {
+                    return Err(m(
+                        &crate::cur_lang(),
+                        "La ventana de Meta se cerró.",
+                        "The Meta window closed.",
+                    ))
+                }
                 Ok(k) => got += k,
                 Err(e) => return Err(e.to_string()),
             }
@@ -1010,11 +1147,23 @@ impl Ws {
         let opcode = h[0] & 0x0F;
         let mut len = (h[1] & 0x7F) as u64;
         if len == 126 {
-            len = u16::from_be_bytes(self.rd(2)?[..].try_into().map_err(|_| "frame".to_string())?) as u64;
+            len = u16::from_be_bytes(
+                self.rd(2)?[..]
+                    .try_into()
+                    .map_err(|_| "frame".to_string())?,
+            ) as u64;
         } else if len == 127 {
-            len = u64::from_be_bytes(self.rd(8)?[..].try_into().map_err(|_| "frame".to_string())?);
+            len = u64::from_be_bytes(
+                self.rd(8)?[..]
+                    .try_into()
+                    .map_err(|_| "frame".to_string())?,
+            );
         }
-        let mask = if h[1] & 0x80 != 0 { Some(self.rd(4)?) } else { None };
+        let mask = if h[1] & 0x80 != 0 {
+            Some(self.rd(4)?)
+        } else {
+            None
+        };
         let mut payload = self.rd(len as usize)?;
         if let Some(m) = mask {
             for (i, b) in payload.iter_mut().enumerate() {
@@ -1057,7 +1206,11 @@ pub(crate) fn wait_callback(port: u16, deadline: std::time::Instant) -> Result<S
         .map_err(|e| e.to_string())?;
     loop {
         if std::time::Instant::now() > deadline {
-            return Err(m(&crate::cur_lang(), "La ventana de Meta no se abrió.", "The Meta window did not open.").into());
+            return Err(m(
+                &crate::cur_lang(),
+                "La ventana de Meta no se abrió.",
+                "The Meta window did not open.",
+            ));
         }
         let pages: serde_json::Value = http
             .get(format!("http://127.0.0.1:{port}/json"))
@@ -1067,7 +1220,10 @@ pub(crate) fn wait_callback(port: u16, deadline: std::time::Instant) -> Result<S
             .unwrap_or(serde_json::Value::Null);
         let page = pages
             .as_array()
-            .and_then(|a| a.iter().find(|p| p.get("type").and_then(|t| t.as_str()) == Some("page")))
+            .and_then(|a| {
+                a.iter()
+                    .find(|p| p.get("type").and_then(|t| t.as_str()) == Some("page"))
+            })
             .cloned();
         if let Some(p) = page {
             let ws_url = p
@@ -1075,7 +1231,11 @@ pub(crate) fn wait_callback(port: u16, deadline: std::time::Instant) -> Result<S
                 .and_then(|u| u.as_str())
                 .ok_or("Sin DevTools.".to_string())?;
             // ws://127.0.0.1:port/devtools/page/xxx
-            let path = ws_url.splitn(4, '/').nth(3).map(|s| format!("/{s}")).unwrap_or_default();
+            let path = ws_url
+                .splitn(4, '/')
+                .nth(3)
+                .map(|s| format!("/{s}"))
+                .unwrap_or_default();
             let mut ws = Ws::connect("127.0.0.1", port, &path)?;
             ws.stream
                 .set_read_timeout(Some(Duration::from_secs(1)))
@@ -1084,17 +1244,31 @@ pub(crate) fn wait_callback(port: u16, deadline: std::time::Instant) -> Result<S
             ws.send_text(r#"{"id":2,"method":"Network.enable"}"#)?;
             loop {
                 if std::time::Instant::now() > deadline {
-                    return Err(m(&crate::cur_lang(), "El inicio de sesión caducó.", "Sign-in expired.").into());
+                    return Err(m(
+                        &crate::cur_lang(),
+                        "El inicio de sesión caducó.",
+                        "Sign-in expired.",
+                    ));
                 }
                 let text = match ws.recv_text() {
                     Ok(t) => t,
-                    Err(e) if e.contains("timed out") || e.contains("os error 10060") || e.contains("WouldBlock") => continue,
+                    Err(e)
+                        if e.contains("timed out")
+                            || e.contains("os error 10060")
+                            || e.contains("WouldBlock") =>
+                    {
+                        continue
+                    }
                     Err(e) => return Err(e),
                 };
-                let ev: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+                let ev: serde_json::Value =
+                    serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
                 let params = ev.get("params");
                 let mut candidates = vec![
-                    params.and_then(|p| p.get("url")).and_then(|u| u.as_str()).unwrap_or(""),
+                    params
+                        .and_then(|p| p.get("url"))
+                        .and_then(|u| u.as_str())
+                        .unwrap_or(""),
                     params
                         .and_then(|p| p.get("request"))
                         .and_then(|r| r.get("url"))
@@ -1137,17 +1311,20 @@ pub(crate) fn wait_callback(port: u16, deadline: std::time::Instant) -> Result<S
 fn sha256_hex(data: &[u8]) -> String {
     // SHA-256 manual (sin dependencias): solo se usa para el reto SSO.
     const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
     ];
     let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
     ];
     let mut msg = data.to_vec();
     let bitlen = (msg.len() as u64).wrapping_mul(8);
@@ -1159,19 +1336,31 @@ fn sha256_hex(data: &[u8]) -> String {
     for chunk in msg.chunks(64) {
         let mut w = [0u32; 64];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
+            w[i] = u32::from_be_bytes([
+                chunk[4 * i],
+                chunk[4 * i + 1],
+                chunk[4 * i + 2],
+                chunk[4 * i + 3],
+            ]);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
         }
         let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
             (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
-            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let t2 = s0.wrapping_add(maj);
@@ -1240,10 +1429,20 @@ pub fn sign_in() -> Result<String, String> {
         &[("access_token", CLIENT)],
         "inicio (desafío)",
     )?;
-    let challenge = started.get("native_sso_token").and_then(|v| v.as_str()).unwrap_or("");
-    let etoken = started.get("native_sso_etoken").and_then(|v| v.as_str()).unwrap_or("");
+    let challenge = started
+        .get("native_sso_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let etoken = started
+        .get("native_sso_etoken")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     if challenge.is_empty() || etoken.is_empty() {
-        return Err(m(&crate::cur_lang(), "Meta no devolvió el desafío de inicio de sesión.", "Meta did not return the sign-in challenge.").into());
+        return Err(m(
+            &crate::cur_lang(),
+            "Meta no devolvió el desafío de inicio de sesión.",
+            "Meta did not return the sign-in challenge.",
+        ));
     }
     let confirm = format!(
         "https://auth.meta.com/native_sso/confirm?native_app_id={FRL_APP}&source_app_id={FRL_APP}&native_sso_etoken={}",
@@ -1259,25 +1458,45 @@ pub fn sign_in() -> Result<String, String> {
     let qs = callback.split_once('?').map(|(_, q)| q).unwrap_or("");
     let expected = &sha256_hex(challenge.as_bytes())[..16];
     if parse_query(qs, "token") != expected {
-        return Err(m(&crate::cur_lang(), "La respuesta no coincide con esta sesión.", "The response does not match this session.").into());
+        return Err(m(
+            &crate::cur_lang(),
+            "La respuesta no coincide con esta sesión.",
+            "The response does not match this session.",
+        ));
     }
     let blob = parse_query(qs, "blob");
     if blob.is_empty() {
-        return Err(m(&crate::cur_lang(), "Meta no devolvió credenciales.", "Meta did not return credentials.").into());
+        return Err(m(
+            &crate::cur_lang(),
+            "Meta no devolvió credenciales.",
+            "Meta did not return credentials.",
+        ));
     }
     let account = post(
         &format!("{META}/webview_blobs_decrypt"),
-        &[("access_token", CLIENT), ("blob", &blob), ("request_token", challenge)],
+        &[
+            ("access_token", CLIENT),
+            ("blob", &blob),
+            ("request_token", challenge),
+        ],
         "descifrado",
     )?
     .get("access_token")
     .and_then(|v| v.as_str())
     .map(|s| s.to_string())
-    .ok_or(m(&crate::cur_lang(), "Meta no devolvió el token de cuenta.", "Meta did not return the account token."))?;
+    .ok_or(m(
+        &crate::cur_lang(),
+        "Meta no devolvió el token de cuenta.",
+        "Meta did not return the account token.",
+    ))?;
     let vars = serde_json::json!({ "app_id": PROFILE_APP }).to_string();
     let result = post(
         &format!("{META}/graphql"),
-        &[("access_token", &account), ("doc_id", PROFILE_DOC), ("variables", &vars)],
+        &[
+            ("access_token", &account),
+            ("doc_id", PROFILE_DOC),
+            ("variables", &vars),
+        ],
         "token de perfil",
     )?;
     let profile_token = result
@@ -1287,10 +1506,16 @@ pub fn sign_in() -> Result<String, String> {
         .and_then(|t| t.get(0))
         .and_then(|t| t.get("access_token"))
         .and_then(|v| v.as_str())
-        .ok_or(m(&crate::cur_lang(), "Meta no devolvió el token del perfil Quest.", "Meta did not return the Quest profile token."))?;
+        .ok_or(m(
+            &crate::cur_lang(),
+            "Meta no devolvió el token del perfil Quest.",
+            "Meta did not return the Quest profile token.",
+        ))?;
     save_tokens(&serde_json::json!({ "profile": profile_token }))?;
     // La biblioteca puede dar 500 en algunas cuentas; no bloquea el vinculado.
-    let alias = fetch_library(profile_token).map(|(a, _, _)| a).unwrap_or_default();
+    let alias = fetch_library(profile_token)
+        .map(|(a, _, _)| a)
+        .unwrap_or_default();
     Ok(alias)
 }
 
