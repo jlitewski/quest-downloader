@@ -1,9 +1,9 @@
-//! Navegador predeterminado para el inicio de sesión.
+//! Default browser for sign-in.
 //!
-//! - Chromium (Edge, Chrome, Brave…): se lanza con depuración remota y se
-//!   espera el callback por CDP.
-//! - Firefox: protocolo WebDriver BiDi (`/session` + `network.beforeRequestSent`).
-//! - Si el predeterminado falla o no es compatible: vuelta a Edge.
+//! - Chromium (Edge, Chrome, Brave…): launched with remote debugging and the
+//!   callback is awaited over CDP.
+//! - Firefox: WebDriver BiDi protocol (`/session` + `network.beforeRequestSent`).
+//! - If the default fails or is unsupported: fall back to Edge.
 
 use std::process::Child;
 use std::time::{Duration, Instant};
@@ -22,8 +22,8 @@ pub(crate) use engine::{Engine, NetworkBatch, NetworkBody, NetworkStats};
 pub(crate) use firefox::{launch_firefox, launch_firefox_url, Bidi};
 pub(crate) use ws::Ws;
 
-/// Centra la ventana principal del pid (1100x750): el login no queda
-/// escondido en un borde. Best-effort con reintentos.
+/// Centers the pid's main window (1100x750): the login doesn't end up
+/// hidden at an edge. Best-effort with retries.
 #[cfg(windows)]
 pub(crate) fn center_window(pid: u32) {
     use windows::Win32::Foundation::*;
@@ -69,7 +69,7 @@ pub(crate) fn center_window(pid: u32) {
     }
 }
 
-/// En Linux/macOS no movemos ventanas de otros procesos: no-op.
+/// On Linux/macOS we don't move other processes' windows: no-op.
 #[cfg(not(windows))]
 pub(crate) fn center_window(_pid: u32) {}
 
@@ -224,7 +224,7 @@ pub fn detect() -> DefaultBrowser {
     DefaultBrowser::Other
 }
 
-/// Busca un ejecutable en `$PATH`.
+/// Looks for an executable in `$PATH`.
 #[cfg(not(windows))]
 fn which(name: &str) -> Option<String> {
     let path = std::env::var_os("PATH")?;
@@ -239,7 +239,7 @@ fn first_path(candidates: &[&str]) -> Option<String> {
     candidates.iter().find_map(|name| which(name))
 }
 
-/// Chromium (o compatible) instalado, para el flujo CDP.
+/// Installed Chromium (or compatible), for the CDP flow.
 #[cfg(not(windows))]
 pub(crate) fn chromium_path() -> Option<String> {
     first_path(&[
@@ -255,7 +255,7 @@ pub(crate) fn chromium_path() -> Option<String> {
     ])
 }
 
-/// Firefox instalado, independientemente del navegador predeterminado.
+/// Installed Firefox, regardless of the default browser.
 #[cfg(not(windows))]
 pub(crate) fn firefox_path() -> Option<String> {
     which("firefox")
@@ -263,7 +263,7 @@ pub(crate) fn firefox_path() -> Option<String> {
 
 #[cfg(not(windows))]
 pub fn detect() -> DefaultBrowser {
-    // 1) $BROWSER tiene prioridad (lista separada por ':').
+    // 1) $BROWSER takes priority (colon-separated list).
     if let Some(list) = std::env::var_os("BROWSER") {
         let list = list.to_string_lossy().into_owned();
         for entry in list.split(':') {
@@ -285,7 +285,7 @@ pub fn detect() -> DefaultBrowser {
             }
         }
     }
-    // 2) Chromium y derivados → flujo CDP.
+    // 2) Chromium and derivatives → CDP flow.
     if let Some(exe) = chromium_path() {
         return DefaultBrowser::Chromium(exe);
     }
@@ -296,7 +296,7 @@ pub fn detect() -> DefaultBrowser {
     DefaultBrowser::Other
 }
 
-/// ¿Hay un navegador válido para importar pedidos (CDP o BiDi)?
+/// Is there a valid browser for importing orders (CDP or BiDi)?
 pub(crate) fn orders_supported() -> bool {
     matches!(
         detect(),
@@ -313,7 +313,7 @@ fn edge_login(
     let exe = crate::meta_auth::edge_path()?;
     let mut child = launch_chromium(&exe, port, profile, confirm).map_err(|e| {
         QdError::launch(
-            crate::tr(&crate::cur_lang(), "No se pudo abrir el navegador"),
+            crate::tr(&crate::cur_lang(), "Could not open the browser"),
             e,
         )
     })?;
@@ -327,13 +327,13 @@ fn edge_login(
     }
 }
 
-/// Abre el login en el navegador predeterminado y espera el redirect.
-/// Si falla, reintenta con Edge. Devuelve (proceso, url de retorno).
+/// Opens the login in the default browser and waits for the redirect.
+/// If it fails, retries with Edge. Returns (process, return url).
 pub fn login(confirm: &str, port: u16, profile: &std::path::Path) -> QdResult<(Child, String)> {
     let deadline = Instant::now() + Duration::from_secs(600);
     match detect() {
         DefaultBrowser::Firefox(exe) => {
-            crate::meta_auth::note("sso", &format!("navegador: Firefox {exe}"));
+            crate::meta_auth::note("sso", &format!("browser: Firefox {exe}"));
             match launch_firefox(&exe, port, profile) {
                 Ok(mut child) => {
                     center_window(child.id());
@@ -345,7 +345,7 @@ pub fn login(confirm: &str, port: u16, profile: &std::path::Path) -> QdResult<(C
                         Err(e) => {
                             crate::meta_auth::note(
                                 "sso",
-                                &format!("BiDi fallo: {e}; reintento Edge"),
+                                &format!("BiDi failed: {e}; retrying Edge"),
                             );
                             let _ = child.kill();
                             edge_login(confirm, port, profile, deadline)
@@ -355,14 +355,14 @@ pub fn login(confirm: &str, port: u16, profile: &std::path::Path) -> QdResult<(C
                 Err(e) => {
                     crate::meta_auth::note(
                         "sso",
-                        &format!("lanzar Firefox fallo: {e}; reintento Edge"),
+                        &format!("launching Firefox failed: {e}; retrying Edge"),
                     );
                     edge_login(confirm, port, profile, deadline)
                 }
             }
         }
         DefaultBrowser::Chromium(exe) => {
-            crate::meta_auth::note("sso", &format!("navegador: Chromium {exe}"));
+            crate::meta_auth::note("sso", &format!("browser: Chromium {exe}"));
             match launch_chromium(&exe, port, profile, confirm) {
                 Ok(mut child) => {
                     center_window(child.id());
@@ -374,7 +374,7 @@ pub fn login(confirm: &str, port: u16, profile: &std::path::Path) -> QdResult<(C
                         Err(e) => {
                             crate::meta_auth::note(
                                 "sso",
-                                &format!("CDP fallo: {e}; reintento Edge"),
+                                &format!("CDP failed: {e}; retrying Edge"),
                             );
                             let _ = child.kill();
                             edge_login(confirm, port, profile, deadline)
@@ -384,14 +384,14 @@ pub fn login(confirm: &str, port: u16, profile: &std::path::Path) -> QdResult<(C
                 Err(e) => {
                     crate::meta_auth::note(
                         "sso",
-                        &format!("lanzar Chromium fallo: {e}; reintento Edge"),
+                        &format!("launching Chromium failed: {e}; retrying Edge"),
                     );
                     edge_login(confirm, port, profile, deadline)
                 }
             }
         }
         DefaultBrowser::Other => {
-            crate::meta_auth::note("sso", "navegador: otro/Edge");
+            crate::meta_auth::note("sso", "browser: other/Edge");
             edge_login(confirm, port, profile, deadline)
         }
     }
@@ -403,24 +403,24 @@ mod tests {
     use std::net::TcpListener;
     use std::time::{Duration, Instant};
 
-    /// Verifica que BiDi espera eventos en vez de abortar por un timeout de
-    /// socket (EAGAIN) y que reutiliza la ventana inicial de Firefox.
+    /// Verifies that BiDi waits for events instead of aborting on a socket
+    /// timeout (EAGAIN) and that it reuses Firefox's initial window.
     ///
     /// `cargo test firefox_bidi_waits -- --ignored --test-threads=1`
     #[test]
-    #[ignore = "abre una ventana real de Firefox durante ~10 s"]
+    #[ignore = "opens a real Firefox window for ~10 s"]
     fn firefox_bidi_waits() {
         let Some(exe) = which("firefox") else {
-            eprintln!("firefox no instalado; test omitido");
+            eprintln!("firefox not installed; test skipped");
             return;
         };
         let profile = std::env::temp_dir().join(format!("qd-ff-test-{}", std::process::id()));
-        std::fs::create_dir_all(&profile).expect("crear perfil");
+        std::fs::create_dir_all(&profile).expect("create profile");
         let port = {
-            let l = TcpListener::bind("127.0.0.1:0").expect("puerto libre");
+            let l = TcpListener::bind("127.0.0.1:0").expect("free port");
             l.local_addr().expect("addr").port()
         };
-        let mut child = launch_firefox(&exe, port, &profile).expect("lanzar Firefox");
+        let mut child = launch_firefox(&exe, port, &profile).expect("launch Firefox");
         let deadline = Instant::now() + Duration::from_secs(10);
         let started = Instant::now();
         let result = firefox::bidi_wait(port, deadline, "data:text/html,<title>QD test</title>ok");
@@ -431,11 +431,11 @@ mod tests {
 
         assert!(
             elapsed >= Duration::from_secs(8),
-            "BiDi abortó demasiado pronto ({elapsed:?}): {result:?}"
+            "BiDi aborted too early ({elapsed:?}): {result:?}"
         );
         assert!(
             matches!(&result, Err(e) if e.is_timeout()),
-            "resultado inesperado: {result:?}"
+            "unexpected result: {result:?}"
         );
     }
 }

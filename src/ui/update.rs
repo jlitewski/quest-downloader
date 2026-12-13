@@ -1,4 +1,4 @@
-//! Bucle de actualización de egui y atajos globales.
+//! egui update loop and global shortcuts.
 
 use super::Palette;
 use crate::app::App;
@@ -15,7 +15,7 @@ impl eframe::App for App {
             self.verify_platforms();
         }
         if self.syncing {
-            // Progreso en vivo durante sync/import.
+            // Live progress during sync/import.
             ctx.request_repaint();
         }
         let lang = self.lang.clone();
@@ -98,12 +98,12 @@ impl App {
     }
 
     pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        // Atajos globales
+        // Global shortcuts
         if ctx.input(|i| i.key_pressed(egui::Key::F5)) {
             self.do_sync();
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
-            // reservado: ayuda
+            // reserved: help
         }
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Num1)) {
             self.page = Page::Store;
@@ -126,7 +126,7 @@ impl App {
         }
 
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::F)) {
-            // foco a búsqueda global: la cabecera ya la muestra
+            // focus the global search: the header already shows it
         }
     }
 }

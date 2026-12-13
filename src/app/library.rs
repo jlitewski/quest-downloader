@@ -1,4 +1,4 @@
-//! Biblioteca local: fichas, portadas, búsqueda y plataformas.
+//! Local library: cards, covers, search and platforms.
 
 use crate::app::App;
 use crate::model::{game_platform, norm_name, AsyncMsg, Cover};
@@ -10,12 +10,12 @@ impl App {
         let all = store::library_all();
         self.lib_total = all.len();
         self.lib_owned = all.iter().filter(|g| g.owned).count();
-        // Sin PCVR: ni fichas ni descargas (el gemelo Quest, si existe, sigue).
+        // No PCVR: neither cards nor downloads (the Quest twin, if any, stays).
         self.library = all
             .into_iter()
             .filter(|g| game_platform(g) != "rift")
             .collect();
-        // Releer del disco las portadas de fichas nuevas (una vez por cambio).
+        // Re-read covers for new cards from disk (once per change).
         self.covers_scan = true;
     }
 
@@ -41,7 +41,7 @@ impl App {
                 if !g.art_url.is_empty() {
                     urls.push(g.art_url.clone());
                 }
-                // QSDB: carátulas predecibles sin límite de Meta.
+                // QSDB: predictable covers with no Meta limit.
                 urls.push(oculusdb::qsdb_cover(&g.id, "cover_square"));
                 urls.push(oculusdb::qsdb_cover(&g.id, "cover_landscape"));
                 urls.push(format!("https://oculusdb.rui2015.me/cdn/images/{}", g.id));
@@ -95,8 +95,8 @@ impl App {
         self.searching = true;
         let tx = self.tx.clone();
         let linked = meta_auth::is_linked();
-        // Propiedad ya conocida (sync/pedidos). Es la fuente fiable; el plan de
-        // descarga responde también para juegos que no están en la cuenta.
+        // Ownership already known (sync/orders). It is the reliable source; the
+        // download plan also answers for games not on the account.
         let known: std::collections::HashSet<String> = store::library_all()
             .into_iter()
             .filter(|g| g.owned)
@@ -104,7 +104,7 @@ impl App {
             .collect();
         std::thread::spawn(move || {
             let mut r = oculusdb::search_store(&q, 20).unwrap_or_default();
-            // Propiedad resuelta antes de mostrar: las filas ya salen con Comprado.
+            // Ownership resolved before showing: rows already appear as Purchased.
             for app in &mut r {
                 app.owned = known.contains(&app.id);
             }
@@ -112,8 +112,8 @@ impl App {
                 if let Ok(token) = meta_auth::profile_token() {
                     let uid = store::get_setting("meta_user_id");
                     if !uid.is_empty() {
-                        // Entitlement real por app (verify_entitlement).
-                        // Paralelo acotado: 6 comprobaciones a la vez.
+                        // Real per-app entitlement (verify_entitlement).
+                        // Bounded parallel: 6 checks at a time.
                         const N: usize = 6;
                         let mut i = 0;
                         while i < r.len() {
@@ -143,10 +143,10 @@ impl App {
         });
     }
 
-    /// Expande bundles a títulos y expulsa juegos PCVR (Rift).
-    /// Usa OculusDB (terceros, sin límite de Meta) con caché en la ficha.
+    /// Expands bundles into titles and removes PCVR (Rift) games.
+    /// Uses OculusDB (third-party, no Meta limit) with caching in the card.
     pub(crate) fn verify_platforms(&mut self) {
-        // Una sola pasada a la vez; si se pide otra, se encadena al terminar.
+        // One pass at a time; if another is requested, chain it when done.
         if self.verifying {
             self.verify_pending = true;
             return;
@@ -157,7 +157,7 @@ impl App {
         std::thread::spawn(move || {
             let mut added = 0u32;
             let removed = 0u32;
-            // 1) Bundles → títulos individuales.
+            // 1) Bundles → individual titles.
             for (bid, _bname) in crate::websess::take_bundles() {
                 let Some(b) = oculusdb::fetch_item(&bid) else {
                     continue;
@@ -200,7 +200,7 @@ impl App {
                     added += 1;
                 }
             }
-            // 2) Plataforma y detalles de lo listado (precio, tamaño, paquete, géneros).
+            // 2) Platform and details of listed items (price, size, package, genres).
             for g in store::library_all() {
                 let plat = g
                     .info
@@ -276,11 +276,8 @@ impl App {
                     std::thread::sleep(std::time::Duration::from_millis(150));
                 }
             }
-            crate::meta_auth::note(
-                "plataforma",
-                &format!("verificado: +{added} -{removed} rift"),
-            );
-            // 3) Cross-buy: gemelo en la otra plataforma (QSDB lo confirma).
+            crate::meta_auth::note("platform", &format!("verified: +{added} -{removed} rift"));
+            // 3) Cross-buy: twin on the other platform (QSDB confirms it).
             for g in store::library_all() {
                 if g.info.get("xbuy").and_then(|v| v.as_str()).is_some() {
                     continue;
@@ -300,7 +297,7 @@ impl App {
                     store::library_set_info(&g.id, "xbuy", "false");
                     continue;
                 };
-                // La prueba es la página QSDB del lado Quest.
+                // The proof is the QSDB page on the Quest side.
                 let qid = if want == "rift" {
                     g.id.clone()
                 } else {
@@ -347,8 +344,8 @@ impl App {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(150));
             }
-            crate::meta_auth::note("plataforma", &format!("verificado xbuy: +{added}"));
-            // 4) Peso exacto vía plan de Meta para los que siguen sin peso.
+            crate::meta_auth::note("platform", &format!("verified xbuy: +{added}"));
+            // 4) Exact size via Meta plan for those still without one.
             if let Ok(token) = crate::meta_auth::profile_token() {
                 let mut nsized = 0u32;
                 for g in store::library_all() {
@@ -379,7 +376,7 @@ impl App {
                     }
                     std::thread::sleep(std::time::Duration::from_millis(300));
                 }
-                crate::meta_auth::note("plataforma", &format!("pesos via plan: +{nsized}"));
+                crate::meta_auth::note("platform", &format!("sizes via plan: +{nsized}"));
             }
             let _ = lang;
             tx.send(AsyncMsg::PlatformDone((added, removed))).ok();

@@ -1,4 +1,4 @@
-//! Tipos de estado compartidos y utilidades de nombres/rutas.
+//! Shared state types and name/path utilities.
 
 use crate::error::{QdError, QdResult};
 use crate::{meta_auth, oculusdb, store};
@@ -23,7 +23,7 @@ pub(crate) struct PlanDlg {
     pub(crate) langs: Vec<(bool, String, Vec<meta_auth::PlanFile>)>,
 }
 
-/// Página de biblioteca devuelta por el sync de Meta.
+/// Library page returned by the Meta sync.
 pub(crate) struct SyncPage {
     pub(crate) alias: String,
     pub(crate) uid: String,
@@ -41,12 +41,12 @@ pub(crate) enum AsyncMsg {
     RiftStatus(String),
     RiftDone(()),
     PlatformDone((u32, u32)),
-    /// Trabajo de descarga creado para un juego.
+    /// Download job created for a game.
     JobAdded {
         app: String,
         job: String,
     },
-    /// Fallo al preparar una descarga (token, plan o URL).
+    /// Failure while preparing a download (token, plan or URL).
     DownloadFailed(QdError),
 }
 
@@ -71,11 +71,11 @@ pub(crate) fn game_folder(name: &str) -> std::path::PathBuf {
         .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
         .collect();
     let safe = safe.trim();
-    let safe = if safe.is_empty() { "juego" } else { safe };
+    let safe = if safe.is_empty() { "game" } else { safe };
     store::download_dir().join(safe)
 }
 
-/// Nombre oficial del APK (paquete + .apk).
+/// Official APK name (package + .apk).
 pub(crate) fn apk_name(package: &str) -> String {
     let p: String = package
         .chars()
@@ -89,7 +89,7 @@ pub(crate) fn apk_name(package: &str) -> String {
     }
 }
 
-/// ¿APK ya descargado? (layouts nuevo y antiguos; Rift: ZIP).
+/// APK already downloaded? (new and old layouts; Rift: ZIP).
 pub(crate) fn has_apk(g: &store::Game) -> bool {
     for dir in [game_folder(&g.name), game_folder(&g.package)] {
         if dir.join(apk_name(&g.package)).exists() || dir.join("base.apk").exists() {
@@ -110,7 +110,7 @@ pub(crate) fn has_apk(g: &store::Game) -> bool {
     false
 }
 
-/// Carpeta con contenido (nueva por título u otras anteriores).
+/// Folder with content (new by title or older ones).
 pub(crate) fn game_dir(g: &store::Game) -> std::path::PathBuf {
     for dir in [game_folder(&g.name), game_folder(&g.package)] {
         if dir.exists() {

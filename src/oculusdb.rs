@@ -1,4 +1,4 @@
-//! Catálogo público de la Meta Quest Store (vía OculusDB + Store pública).
+//! Public Meta Quest Store catalog (via OculusDB + public Store).
 
 use serde_json::Value;
 use std::time::Duration;
@@ -12,16 +12,16 @@ const ARTWORK_DOC: &str = "6549406941839522";
 const TIMEOUT: u64 = 25;
 
 fn client() -> &'static reqwest::blocking::Client {
-    // Un único pool para catálogo y carátulas: antes cada petición creaba su
-    // propio cliente y repetía el handshake TLS.
+    // A single pool for catalog and covers: previously each request created its
+    // own client and repeated the TLS handshake.
     static HTTP: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
     HTTP.get_or_init(|| {
         reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(TIMEOUT))
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) QD/1.0")
             .build()
-            // Fallo fatal del backend TLS: sin cliente HTTP no hay catálogo.
-            .expect("cliente HTTP de OculusDB")
+            // Fatal TLS backend failure: without an HTTP client there is no catalog.
+            .expect("OculusDB HTTP client")
     })
 }
 
@@ -68,8 +68,8 @@ pub fn search_store(query: &str, limit: usize) -> QdResult<Vec<StoreApp>> {
             QdError::network(
                 m(
                     &crate::cur_lang(),
-                    "OculusDB no respondió",
                     "OculusDB did not respond",
+                    "OculusDB no respondió",
                 ),
                 e,
             )
@@ -116,12 +116,12 @@ pub fn search_store(query: &str, limit: usize) -> QdResult<Vec<StoreApp>> {
                 .or_else(|| a.get("appName"))
                 .and_then(|v| v.as_str())
                 .map(|v| v.to_string())
-                .unwrap_or_else(|| crate::tr(&crate::cur_lang(), "Sin nombre")),
+                .unwrap_or_else(|| crate::tr(&crate::cur_lang(), "Unnamed")),
             package: s(a.get("packageName")),
             price: {
                 let p = s(a.get("priceFormatted"));
                 if p.is_empty() {
-                    crate::tr(&crate::cur_lang(), "Gratis")
+                    crate::tr(&crate::cur_lang(), "Free")
                 } else {
                     p
                 }
@@ -149,7 +149,7 @@ pub fn search_store(query: &str, limit: usize) -> QdResult<Vec<StoreApp>> {
     Ok(apps)
 }
 
-/// Ficha mínima por id: tipo, binario, nombre e hijos (bundles).
+/// Minimal record by id: type, binary, name and children (bundles).
 #[derive(Clone, Debug, Default)]
 pub struct OculusItem {
     pub otype: String,
@@ -209,12 +209,12 @@ pub fn fetch_item(id: &str) -> Option<OculusItem> {
     })
 }
 
-/// Carátula QSDB por id (URL predecible, sin límite de Meta).
+/// QSDB cover by id (predictable URL, no Meta limit).
 pub fn qsdb_cover(id: &str, kind: &str) -> String {
     format!("https://queststoredb.com/media/{id}_{kind}.webp")
 }
 
-/// ¿Cross-buy PC VR según QSDB? None = red caída (reintentar luego).
+/// PC VR cross-buy according to QSDB? None = network down (retry later).
 pub fn qsdb_has_crossbuy(id: &str) -> Option<bool> {
     if id.trim().is_empty() {
         return None;
@@ -279,8 +279,8 @@ pub fn download_cover(url: &str) -> QdResult<Vec<u8>> {
         QdError::network(
             m(
                 &crate::cur_lang(),
-                "No se pudo descargar la carátula",
                 "Could not download the cover",
+                "No se pudo descargar la carátula",
             ),
             e,
         )
@@ -292,14 +292,14 @@ pub fn download_cover(url: &str) -> QdResult<Vec<u8>> {
         .unwrap_or("")
         .to_string();
     if !ct.contains("image") {
-        return Err(QdError::message("no es imagen"));
+        return Err(QdError::message("not an image"));
     }
     let data = resp
         .bytes()
-        .map_err(|e| QdError::network("carátula", e))?
+        .map_err(|e| QdError::network("cover", e))?
         .to_vec();
     if data.len() < 2000 {
-        return Err(QdError::message("vacía"));
+        return Err(QdError::message("empty"));
     }
     Ok(data)
 }

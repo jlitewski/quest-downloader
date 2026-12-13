@@ -1,10 +1,10 @@
-//! Servidor HTTP en la LAN para el APK del visor.
+//! HTTP server on the LAN for the headset APK.
 //!
-//! - `GET /api/games` → JSON con lo descargado (carpetas con `base.apk`).
-//! - `GET /f/<carpeta>/<fichero>` → APK/OBB con soporte `Range`.
-//! - `GET /cover/<id>.jpg` → portada en caché.
+//! - `GET /api/games` → JSON with what was downloaded (folders with `base.apk`).
+//! - `GET /f/<folder>/<file>` → APK/OBB with `Range` support.
+//! - `GET /cover/<id>.jpg` → cached cover.
 //!
-//! Todo exige `?t=<token>` o cabecera `X-QD-Token` (se muestra en Descargas).
+//! Everything requires `?t=<token>` or the `X-QD-Token` header (shown in Downloads).
 
 use std::io::Read;
 use std::sync::Mutex;
@@ -53,7 +53,7 @@ fn safe(name: &str) -> String {
         .collect();
     let s = s.trim();
     if s.is_empty() {
-        "juego".into()
+        "game".into()
     } else {
         s.to_string()
     }
@@ -149,7 +149,7 @@ fn games_json(token: &str) -> String {
         let g = lib.iter().find(|g| {
             safe(&g.name) == folder || (!g.package.trim().is_empty() && safe(&g.package) == folder)
         });
-        // APK oficial (<paquete>.apk) o antiguo base.apk: el que haya.
+        // Official APK (<package>.apk) or old base.apk: whichever exists.
         let mut apk = "base.apk".to_string();
         if !dir.join(&apk).exists() {
             if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -196,7 +196,7 @@ fn games_json(token: &str) -> String {
         if let Ok(md) = std::fs::metadata(dir.join(&apk)) {
             add(&apk, md.len());
         }
-        // Datos: subcarpeta (<paquete>/ u obb/) o raíz (descargas antiguas).
+        // Data: subfolder (<package>/ or obb/) or root (old downloads).
         let mut obbs: Vec<(String, u64)> = vec![];
         let mut dirs: Vec<(String, std::path::PathBuf)> = vec![("".into(), dir.clone())];
         if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -299,7 +299,7 @@ fn serve_file(req: tiny_http::Request, path: &std::path::Path, mime: &str) {
     if start >= total && total > 0 {
         let resp = tiny_http::Response::empty(416).with_header(
             tiny_http::Header::from_bytes("Content-Range", format!("bytes */{total}"))
-                .expect("cabecera HTTP ASCII válida"),
+                .expect("valid ASCII HTTP header"),
         );
         let _ = req.respond(resp);
         return;
@@ -321,14 +321,13 @@ fn serve_file(req: tiny_http::Request, path: &std::path::Path, mime: &str) {
     };
     let partial = start > 0 || end + 1 < total;
     let mut headers = vec![
-        tiny_http::Header::from_bytes("Content-Type", mime).expect("cabecera HTTP ASCII válida"),
-        tiny_http::Header::from_bytes("Accept-Ranges", "bytes")
-            .expect("cabecera HTTP ASCII válida"),
+        tiny_http::Header::from_bytes("Content-Type", mime).expect("valid ASCII HTTP header"),
+        tiny_http::Header::from_bytes("Accept-Ranges", "bytes").expect("valid ASCII HTTP header"),
     ];
     let code = if partial {
         headers.push(
             tiny_http::Header::from_bytes("Content-Range", format!("bytes {start}-{end}/{total}"))
-                .expect("cabecera HTTP ASCII válida"),
+                .expect("valid ASCII HTTP header"),
         );
         206
     } else {
@@ -355,7 +354,7 @@ fn handle(req: tiny_http::Request, token: &str) {
         let _ = req.respond(
             tiny_http::Response::from_string(body).with_header(
                 tiny_http::Header::from_bytes("Content-Type", "application/json")
-                    .expect("cabecera HTTP ASCII válida"),
+                    .expect("valid ASCII HTTP header"),
             ),
         );
         return;
@@ -367,7 +366,7 @@ fn handle(req: tiny_http::Request, token: &str) {
             let _ = req.respond(tiny_http::Response::empty(400));
             return;
         }
-        // file: "base.apk", "<x>.obb" o "<sub>/<x>.obb".
+        // file: "base.apk", "<x>.obb" or "<sub>/<x>.obb".
         let inner = match file.split_once('/') {
             Some((_sub, rest)) => rest,
             None => file,
@@ -398,7 +397,7 @@ fn handle(req: tiny_http::Request, token: &str) {
     let _ = req.respond(tiny_http::Response::empty(404));
 }
 
-/// Arranca (o para, si ya corría) el servidor. Devuelve el estado.
+/// Starts (or stops, if already running) the server. Returns the state.
 pub fn toggle() -> SrvInfo {
     {
         let c = lock(&CTL);
@@ -432,7 +431,7 @@ pub fn toggle() -> SrvInfo {
             if lock(&CTL).stop {
                 break;
             }
-            // Petición señuelo interna para despertar el bucle al parar.
+            // Internal decoy request to wake the loop when stopping.
             if req.url().starts_with("/quit") {
                 let _ = req.respond(tiny_http::Response::empty(200));
                 break;
@@ -441,13 +440,13 @@ pub fn toggle() -> SrvInfo {
         }
         lock(&CTL).running = false;
     });
-    // Despertar provisional por si el puerto sigue abierto de antes: no-op.
+    // Provisional wake-up in case the port is still open from before: no-op.
     status()
 }
 
 fn stop() {
     lock(&CTL).stop = true;
-    // Señuelo para desbloquear incoming_requests().
+    // Decoy to unblock incoming_requests().
     let url = format!("http://127.0.0.1:{PORT}/quit");
     let _ = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(2))

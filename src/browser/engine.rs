@@ -1,20 +1,20 @@
-//! Abstracción mínima sobre un navegador controlado por protocolo.
+//! Minimal abstraction over a protocol-driven browser.
 //!
-//! Chromium habla CDP y Firefox WebDriver BiDi. La captura de pedidos, el
-//! login y las descargas Rift usan esta interfaz; cada motor implementa lo que
-//! puede y las capacidades opcionales (red/cookies) tienen valores por defecto.
+//! Chromium speaks CDP and Firefox WebDriver BiDi. Order capture, login
+//! and Rift downloads use this interface; each engine implements what it
+//! can and optional capabilities (network/cookies) have default values.
 
 use serde_json::Value;
 
 use crate::error::{QdError, QdResult};
 
-/// Cuerpo de red asociado a una URL, devuelto por motores con captura.
+/// Network body associated with a URL, returned by engines with capture.
 pub(crate) struct NetworkBody {
     pub url: String,
     pub body: String,
 }
 
-/// Contadores de diagnóstico de una tanda de captura de red.
+/// Diagnostic counters for one network capture batch.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct NetworkStats {
     pub requests: u32,
@@ -30,7 +30,7 @@ impl NetworkStats {
     }
 }
 
-/// Resultado de una tanda de captura de red.
+/// Result of one network capture batch.
 #[derive(Default)]
 pub(crate) struct NetworkBatch {
     pub bodies: Vec<NetworkBody>,
@@ -40,10 +40,10 @@ pub(crate) struct NetworkBatch {
 pub(crate) trait Engine {
     fn navigate(&mut self, url: &str) -> QdResult<()>;
 
-    /// Evalúa JavaScript y devuelve el valor serializable.
+    /// Evaluates JavaScript and returns the serializable value.
     fn eval(&mut self, expression: &str) -> QdResult<Value>;
 
-    /// Igual que [`Engine::eval`], pero solo devuelve cadenas.
+    /// Same as [`Engine::eval`], but returns strings only.
     fn eval_string(&mut self, expression: &str) -> String {
         self.eval(expression)
             .ok()
@@ -51,35 +51,35 @@ pub(crate) trait Engine {
             .unwrap_or_default()
     }
 
-    /// Evaluación que espera promesas (usada por el paginador de pedidos).
+    /// Evaluation that awaits promises (used by the order paginator).
     fn eval_async(&mut self, expression: &str) -> String {
         self.eval_string(expression)
     }
 
-    /// Cierre ordenado (flush de perfil/cookies). Best-effort.
+    /// Orderly close (profile/cookie flush). Best-effort.
     fn close(&mut self) {}
 
-    /// Activa la captura de red si el motor la soporta.
+    /// Enables network capture if the engine supports it.
     fn network_enable(&mut self) -> QdResult<()> {
         Ok(())
     }
 
-    /// Procesa eventos de red durante `secs` y devuelve los cuerpos recibidos.
+    /// Processes network events for `secs` and returns the bodies received.
     fn network_pump(&mut self, _secs: u64) -> NetworkBatch {
         NetworkBatch::default()
     }
 
-    /// Cuerpo POST de la consulta de pedidos vista por la red (si la hay).
+    /// POST body of the order query seen on the network (if any).
     fn take_order_query(&mut self) -> Option<String> {
         None
     }
 
-    /// Cabecera Cookie de la sesión web (para descargas Rift).
+    /// Cookie header of the web session (for Rift downloads).
     fn cookies(&mut self) -> QdResult<String> {
         Err(QdError::unsupported(crate::lang::m(
             &crate::cur_lang(),
-            "El motor no expone cookies.",
             "The engine does not expose cookies.",
+            "El motor no expone cookies.",
         )))
     }
 }

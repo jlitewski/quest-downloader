@@ -1,4 +1,8 @@
-//! Idiomas: cadenas de la interfaz y detección del locale.
+//! Languages: UI strings and locale detection.
+//!
+//! Source strings are English. `tr` looks up the Spanish variant when the
+//! active language is Spanish; `m` picks between an English/Spanish pair used
+//! by internal messages.
 
 use crate::store;
 
@@ -61,228 +65,230 @@ pub fn set_cur_lang(lang: &str) {
     }
 }
 
-/// Devuelve el texto en el idioma activo ("en" traduce, resto conserva).
-pub(crate) fn tr(lang: &str, es: &str) -> String {
-    if lang != "en" {
-        return es.to_string();
+/// Returns the text in the active language ("es" translates; the rest keeps English).
+pub(crate) fn tr(lang: &str, en: &str) -> String {
+    if lang != "es" {
+        return en.to_string();
     }
-    match es {        "Archivo" => "File",
-        "Actualizar biblioteca  F5" => "Refresh library  F5",
-        "Salir  Alt+F4" => "Exit  Alt+F4",
-        "Ver" => "View",
-        "Biblioteca  Ctrl+1" => "Library  Ctrl+1",
-        "Tienda  Ctrl+2" => "Store  Ctrl+2",
-        "Tienda  Ctrl+1" => "Store  Ctrl+1",
-        "Biblioteca  Ctrl+2" => "Library  Ctrl+2",
-        "Descargas  Ctrl+3" => "Downloads  Ctrl+3",
-        "Idioma" => "Language",
-        "(actual)" => "(current)",
-        "Sin vincular" => "Not linked",
-        "Vinculada" => "Linked",
-        "Vincular cuenta Meta" => "Link Meta account",
-        "Desvincular cuenta Meta" => "Unlink Meta account",
-        "Buscar en la tienda…  (Ctrl+F)" => "Search the store…  (Ctrl+F)",
-        "Actualizar" => "Refresh",
-        "Sincronizar (F5)" => "Sync (F5)",
-        "Descargar" => "Download",
-        "Descargar el juego seleccionado" => "Download the selected game",
-        "Carpeta" => "Folder",
-        "Abrir carpeta de descargas" => "Open downloads folder",
-        "Abrir carpeta" => "Open folder",
-        "Eliminar" => "Delete",
-        "Eliminar ficha" => "Delete card",
-        "Eliminar biblioteca" => "Clear library",
-        "¿Vaciar la Biblioteca ({n} fichas)?" => "Clear the library ({n} cards)?",
-        "Eliminar de la Biblioteca (Supr)" => "Delete from library (Del)",
-        "Biblioteca" => "Library",
-        "Tienda" => "Store",
-        "Descargas" => "Downloads",
-        "Tus juegos (Ctrl+1)" => "Your games (Ctrl+1)",
-        "Buscar en la Store (Ctrl+2)" => "Search the Store (Ctrl+2)",
-        "Tus juegos (Ctrl+2)" => "Your games (Ctrl+2)",
-        "Buscar en la Store (Ctrl+1)" => "Search the Store (Ctrl+1)",
-        "Descargas en curso (Ctrl+3)" => "Downloads in progress (Ctrl+3)",
-        "CUENTA" => "ACCOUNT",
-        "de" => "of",
-        "vinculados" => "linked",
-        "Detalles" => "Details",
-        "Selecciona un juego" => "Select a game",
-        "Estado" => "Status",
-        "Precio" => "Price",
-        "Tamaño" => "Size",
-        "Editor" => "Publisher",
-        "Paquete" => "Package",
-        "Vinculado" => "Linked",
-        "Vinculado a tu cuenta" => "Linked to your account",
-        "No vinculado" => "Not linked",
-        "Sin comprobar" => "Unchecked",
-        "Descargado" => "Downloaded",
-        "Abrir en la Store" => "Open in Store",
-        "Abrir carpeta de descarga" => "Open download folder",
-        "Listo" => "Ready",
-        "juegos" => "games",
-        "col" => "cols",
-        "en curso…" => "in progress…",
-        "F5 actualizar · Supr eliminar · F1 ayuda" => "F5 refresh · Del delete · F1 help",
-        "Buscar en la biblioteca…" => "Search library…",
-        "Actualizar Biblioteca" => "Refresh library",
-        "Importar pedidos" => "Import orders",
-        "Importando pedidos…" => "Importing orders…",
-        "No se encontró un navegador compatible para importar el historial de pedidos (Chrome, Chromium, Edge o Firefox); la vinculación de la cuenta no se ve afectada." => "No compatible browser found for importing purchase history (Chrome, Chromium, Edge or Firefox); your account link is unaffected.",
-        "Las descargas Rift necesitan Chrome, Chromium o Edge. Firefox no es compatible con este paso." => "Rift downloads need Chrome, Chromium or Edge. Firefox is not supported for this step.",
-        "Biblioteca parcial: no se encontró un navegador compatible para importar pedidos." => "Partial library: no compatible browser found for importing purchase history.",
-        "Vinculando… completa el navegador" => "Linking… finish in the browser",
-        "Vinculando…" => "Linking…",
-        "Sincronizando biblioteca…" => "Syncing library…",
-        "Importando pedidos… sigue en la ventana" => "Importing orders… stay in the window",
-        "Error 500, pulsa aquí para bypass" => "Error 500, click here to bypass",
-        "Sin juegos capturados" => "No games captured",
-        "Ya hay una descarga preparándose, espera…" => "A download is being prepared, wait…",
-        "Descargando Rift…" => "Downloading Rift…",
-        "Conectando con Meta…" => "Connecting to Meta…",
-        "Sync parcial, completando vía web…" => "Partial sync, completing via web…",
-        "Rift descargado." => "Rift downloaded.",
-        "Verificado:" => "Verified:",
-        "Juegos importados:" => "Games imported:",
-        "Error al vincular" => "Link error",
-        "Error importando" => "Import error",
-        "Error preparando la descarga" => "Error preparing the download",
-        "Error al descargar" => "Download error",
-        "Este juego no está en tu cuenta de Meta. Añádelo en la Meta Store antes de descargar." => "This game is not in your Meta account. Add it in the Meta Store before downloading.",
-        "Añádelo a tu cuenta de Meta (Abrir en la Store) para poder descargar." => "Add it to your Meta account (Open in Store) to download it.",
-        "Solo se guarda en QD. Para descargar, el juego debe estar en tu cuenta de Meta." => "Only saved in QD. To download, the game must be in your Meta account.",
-        "Importar lista…" => "Import list…",
-        "Busca juegos de la Meta Quest Store…" => "Search Meta Quest Store games…",
-        "Buscar" => "Search",
-        "Añadir a Biblioteca" => "Add to library",
-        "Pausar" => "Pause",
-        "Reanudar" => "Resume",
-        "Cancelar" => "Cancel",
-        "Sin descargas. Descarga desde una ficha." => "No downloads yet. Download from a game card.",
-        "¿Quitar «{n}» de la Biblioteca?" => "Remove «{n}» from the library?",
-        "Importar mis juegos" => "Import my games",
-        "Pega tus juegos (uno por línea):" => "Paste your games (one per line):",
-        "Importar" => "Import",
-        "Contenido base" => "Base content",
-        "archivos de datos" => "data files",
-        "siempre incluido" => "always included",
-        "Idiomas (opcional)" => "Languages (optional)",
-        "Sin datos opcionales." => "No optional data.",
+    match en {
+        "File" => "Archivo",
+        "Refresh library  F5" => "Actualizar biblioteca  F5",
+        "Exit  Alt+F4" => "Salir  Alt+F4",
+        "View" => "Ver",
+        "Library  Ctrl+1" => "Biblioteca  Ctrl+1",
+        "Store  Ctrl+2" => "Tienda  Ctrl+2",
+        "Store  Ctrl+1" => "Tienda  Ctrl+1",
+        "Library  Ctrl+2" => "Biblioteca  Ctrl+2",
+        "Downloads  Ctrl+3" => "Descargas  Ctrl+3",
+        "Language" => "Idioma",
+        "(current)" => "(actual)",
+        "Not linked" => "Sin vincular",
+        "Linked" => "Vinculado",
+        "Link Meta account" => "Vincular cuenta Meta",
+        "Unlink Meta account" => "Desvincular cuenta Meta",
+        "Search the store…  (Ctrl+F)" => "Buscar en la tienda…  (Ctrl+F)",
+        "Refresh" => "Actualizar",
+        "Sync (F5)" => "Sincronizar (F5)",
+        "Download" => "Descargar",
+        "Download the selected game" => "Descargar el juego seleccionado",
+        "Folder" => "Carpeta",
+        "Open downloads folder" => "Abrir carpeta de descargas",
+        "Open folder" => "Abrir carpeta",
+        "Delete" => "Eliminar",
+        "Delete card" => "Eliminar ficha",
+        "Clear library" => "Eliminar biblioteca",
+        "Clear the library ({n} cards)?" => "¿Vaciar la Biblioteca ({n} fichas)?",
+        "Delete from library (Del)" => "Eliminar de la Biblioteca (Supr)",
+        "Library" => "Biblioteca",
+        "Store" => "Tienda",
+        "Downloads" => "Descargas",
+        "Your games (Ctrl+1)" => "Tus juegos (Ctrl+1)",
+        "Search the Store (Ctrl+2)" => "Buscar en la Store (Ctrl+2)",
+        "Your games (Ctrl+2)" => "Tus juegos (Ctrl+2)",
+        "Search the Store (Ctrl+1)" => "Buscar en la Store (Ctrl+1)",
+        "Downloads in progress (Ctrl+3)" => "Descargas en curso (Ctrl+3)",
+        "ACCOUNT" => "CUENTA",
+        "of" => "de",
+        "linked" => "vinculados",
+        "Details" => "Detalles",
+        "Select a game" => "Selecciona un juego",
+        "Status" => "Estado",
+        "Price" => "Precio",
+        "Size" => "Tamaño",
+        "Publisher" => "Editor",
+        "Package" => "Paquete",
+        "Linked to your account" => "Vinculado a tu cuenta",
+        "Unchecked" => "Sin comprobar",
+        "Downloaded" => "Descargado",
+        "Open in Store" => "Abrir en la Store",
+        "Open download folder" => "Abrir carpeta de descarga",
+        "Ready" => "Listo",
+        "games" => "juegos",
+        "cols" => "col",
+        "in progress…" => "en curso…",
+        "F5 refresh · Del delete · F1 help" => "F5 actualizar · Supr eliminar · F1 ayuda",
+        "Search library…" => "Buscar en la biblioteca…",
+        "Refresh library" => "Actualizar Biblioteca",
+        "Import orders" => "Importar pedidos",
+        "Importing orders…" => "Importando pedidos…",
+        "No compatible browser found for importing purchase history (Chrome, Chromium, Edge or Firefox); your account link is unaffected." => "No se encontró un navegador compatible para importar el historial de pedidos (Chrome, Chromium, Edge o Firefox); la vinculación de la cuenta no se ve afectada.",
+        "Rift downloads need Chrome, Chromium or Edge. Firefox is not supported for this step." => "Las descargas Rift necesitan Chrome, Chromium o Edge. Firefox no es compatible con este paso.",
+        "Partial library: no compatible browser found for importing purchase history." => "Biblioteca parcial: no se encontró un navegador compatible para importar pedidos.",
+        "Linking… finish in the browser" => "Vinculando… completa el navegador",
+        "Linking…" => "Vinculando…",
+        "Syncing library…" => "Sincronizando biblioteca…",
+        "Importing orders… stay in the window" => "Importando pedidos… sigue en la ventana",
+        "Error 500, click here to bypass" => "Error 500, pulsa aquí para bypass",
+        "No games captured" => "Sin juegos capturados",
+        "A download is being prepared, wait…" => "Ya hay una descarga preparándose, espera…",
+        "Downloading Rift…" => "Descargando Rift…",
+        "Connecting to Meta…" => "Conectando con Meta…",
+        "Partial sync, completing via web…" => "Sync parcial, completando vía web…",
+        "Rift downloaded." => "Rift descargado.",
+        "Verified:" => "Verificado:",
+        "Games imported:" => "Juegos importados:",
+        "Link error" => "Error al vincular",
+        "Import error" => "Error importando",
+        "Error preparing the download" => "Error preparando la descarga",
+        "Download error" => "Error al descargar",
+        "Sync error" => "Error sincronizando",
+        "This game is not in your Meta account. Add it in the Meta Store before downloading." => "Este juego no está en tu cuenta de Meta. Añádelo en la Meta Store antes de descargar.",
+        "Add it to your Meta account (Open in Store) to download it." => "Añádelo a tu cuenta de Meta (Abrir en la Store) para poder descargar.",
+        "Only saved in QD. To download, the game must be in your Meta account." => "Solo se guarda en QD. Para descargar, el juego debe estar en tu cuenta de Meta.",
+        "Import list…" => "Importar lista…",
+        "Search Meta Quest Store games…" => "Busca juegos de la Meta Quest Store…",
+        "Search" => "Buscar",
+        "Add to library" => "Añadir a Biblioteca",
+        "Pause" => "Pausar",
+        "Resume" => "Reanudar",
+        "Cancel" => "Cancelar",
+        "No downloads yet. Download from a game card." => "Sin descargas. Descarga desde una ficha.",
+        "Remove «{n}» from the library?" => "¿Quitar «{n}» de la Biblioteca?",
+        "Import my games" => "Importar mis juegos",
+        "Paste your games (one per line):" => "Pega tus juegos (uno por línea):",
+        "Import" => "Importar",
+        "Base content" => "Contenido base",
+        "data files" => "archivos de datos",
+        "always included" => "siempre incluido",
+        "Languages (optional)" => "Idiomas (opcional)",
+        "No optional data." => "Sin datos opcionales.",
         "Total" => "Total",
-        "más" => "more",
-        "Sin descarga" => "No download",
-        "No se pudo abrir el navegador" => "Could not open the browser",
-        "Servidor visor" => "Headset server",
-        "Comprado" => "Purchased",
-        "Iniciar" => "Start",
-        "Detener" => "Stop",
-        "Sin nombre" => "Unnamed",
-        "Gratis" => "Free",
-        "en cola" => "queued",
-        "descargando" => "downloading",
-        "pausada" => "paused",
-        "hecha" => "done",
-        "cancelada" => "cancelled",
-        "textos" => "text",
-        "datos" => "data",
-        "arch." => "files",
-        "Inglés" => "English",
-        "Francés" => "French",
-        "Alemán" => "German",
-        "Italiano" => "Italian",
-        "Español" => "Spanish",
-        "Español (Latam)" => "Spanish (Latam)",
-        "Japonés" => "Japanese",
-        "Coreano" => "Korean",
-        "Portugués" => "Portuguese",
-        "Ruso" => "Russian",
-        "Chino" => "Chinese",
-        "Neerlandés" => "Dutch",
-        "Polaco" => "Polish",
-        "Árabe" => "Arabic",
-        "Turco" => "Turkish",
-        "Sueco" => "Swedish",
-        "Danés" => "Danish",
-        "Noruego" => "Norwegian",
-        "Finés" => "Finnish",
-        "Checo" => "Czech",
-        "Húngaro" => "Hungarian",
-        "Griego" => "Greek",
-        "Tailandés" => "Thai",
-        "Vietnamita" => "Vietnamese",
-        "Indonesio" => "Indonesian",
-        "Hebreo" => "Hebrew",
+        "more" => "más",
+        "No download" => "Sin descarga",
+        "Could not open the browser" => "No se pudo abrir el navegador",
+        "Could not open Firefox" => "No se pudo abrir Firefox",
+        "Headset server" => "Servidor visor",
+        "Purchased" => "Comprado",
+        "Start" => "Iniciar",
+        "Stop" => "Detener",
+        "Unnamed" => "Sin nombre",
+        "Free" => "Gratis",
+        "queued" => "en cola",
+        "downloading" => "descargando",
+        "paused" => "pausada",
+        "done" => "hecha",
+        "cancelled" => "cancelada",
+        "text" => "textos",
+        "data" => "datos",
+        "audio" => "audio",
+        "files" => "arch.",
+        "English" => "Inglés",
+        "French" => "Francés",
+        "German" => "Alemán",
+        "Italian" => "Italiano",
+        "Spanish" => "Español",
+        "Spanish (Latam)" => "Español (Latam)",
+        "Japanese" => "Japonés",
+        "Korean" => "Coreano",
+        "Portuguese" => "Portugués",
+        "Russian" => "Ruso",
+        "Chinese" => "Chino",
+        "Dutch" => "Neerlandés",
+        "Polish" => "Polaco",
+        "Arabic" => "Árabe",
+        "Turkish" => "Turco",
+        "Swedish" => "Sueco",
+        "Danish" => "Danés",
+        "Norwegian" => "Noruego",
+        "Finnish" => "Finés",
+        "Czech" => "Checo",
+        "Hungarian" => "Húngaro",
+        "Greek" => "Griego",
+        "Thai" => "Tailandés",
+        "Vietnamese" => "Vietnamita",
+        "Indonesian" => "Indonesio",
+        "Hebrew" => "Hebreo",
         "Hindi" => "Hindi",
-        _ => es,
+        _ => en,
     }
     .to_string()
 }
 
-/// Elige entre la variante española e inglesa de un mensaje interno.
-pub(crate) fn m(lang: &str, es: &str, en: &str) -> String {
-    if lang == "en" {
-        en.into()
-    } else {
+/// Chooses between the English and Spanish variant of an internal message.
+pub(crate) fn m(lang: &str, en: &str, es: &str) -> String {
+    if lang == "es" {
         es.into()
+    } else {
+        en.into()
     }
 }
 
 pub(crate) fn lang_detect(name: &str) -> Option<String> {
     let n = name.to_lowercase();
     if n.contains("english") || n.contains("en-us") {
-        Some("Inglés".into())
+        Some("English".into())
     } else if n.contains("french") {
-        Some("Francés".into())
+        Some("French".into())
     } else if n.contains("german") {
-        Some("Alemán".into())
+        Some("German".into())
     } else if n.contains("italian") {
-        Some("Italiano".into())
+        Some("Italian".into())
     } else if n.contains("spanish") || n.contains("es-es") || n.contains("spain") {
         if n.contains("latam") || n.contains("419") {
-            Some("Español (Latam)".into())
+            Some("Spanish (Latam)".into())
         } else {
-            Some("Español".into())
+            Some("Spanish".into())
         }
     } else if n.contains("japanese") || n.contains("ja-jp") {
-        Some("Japonés".into())
+        Some("Japanese".into())
     } else if n.contains("korean") || n.contains("ko-kr") {
-        Some("Coreano".into())
+        Some("Korean".into())
     } else if n.contains("portuguese") {
-        Some("Portugués".into())
+        Some("Portuguese".into())
     } else if n.contains("russian") {
-        Some("Ruso".into())
+        Some("Russian".into())
     } else if n.contains("chinese") {
-        Some("Chino".into())
+        Some("Chinese".into())
     } else if n.contains("dutch") {
-        Some("Neerlandés".into())
+        Some("Dutch".into())
     } else if n.contains("polish") {
-        Some("Polaco".into())
+        Some("Polish".into())
     } else if n.contains("arabic") {
-        Some("Árabe".into())
+        Some("Arabic".into())
     } else if n.contains("turkish") {
-        Some("Turco".into())
+        Some("Turkish".into())
     } else if n.contains("swedish") {
-        Some("Sueco".into())
+        Some("Swedish".into())
     } else if n.contains("danish") {
-        Some("Danés".into())
+        Some("Danish".into())
     } else if n.contains("norwegian") {
-        Some("Noruego".into())
+        Some("Norwegian".into())
     } else if n.contains("finnish") {
-        Some("Finés".into())
+        Some("Finnish".into())
     } else if n.contains("czech") {
-        Some("Checo".into())
+        Some("Czech".into())
     } else if n.contains("hungarian") {
-        Some("Húngaro".into())
+        Some("Hungarian".into())
     } else if n.contains("greek") {
-        Some("Griego".into())
+        Some("Greek".into())
     } else if n.contains("thai") {
-        Some("Tailandés".into())
+        Some("Thai".into())
     } else if n.contains("vietnamese") {
-        Some("Vietnamita".into())
+        Some("Vietnamese".into())
     } else if n.contains("indonesian") {
-        Some("Indonesio".into())
+        Some("Indonesian".into())
     } else if n.contains("hebrew") {
-        Some("Hebreo".into())
+        Some("Hebrew".into())
     } else if n.contains("hindi") {
         Some("Hindi".into())
     } else {
@@ -290,8 +296,8 @@ pub(crate) fn lang_detect(name: &str) -> Option<String> {
     }
 }
 
-/// Códigos de idioma entre delimitadores (p. ej. pakchunk5-de-…).
-/// Se acolcha con '-' para no tragar subcadenas ("encode" no es "en").
+/// Language codes between delimiters (e.g. pakchunk5-de-…).
+/// Padded with '-' so it does not swallow substrings ("encode" is not "en").
 pub(crate) fn lang_code(n: &str) -> Option<String> {
     let pad: String = n
         .chars()
@@ -299,37 +305,37 @@ pub(crate) fn lang_code(n: &str) -> Option<String> {
         .collect();
     let pad = format!("-{pad}-");
     for (code, name) in [
-        ("en", "Inglés"),
-        ("fr", "Francés"),
-        ("de", "Alemán"),
-        ("it", "Italiano"),
-        ("es", "Español"),
-        ("pt", "Portugués"),
-        ("nl", "Neerlandés"),
-        ("pl", "Polaco"),
-        ("ru", "Ruso"),
-        ("ja", "Japonés"),
-        ("ko", "Coreano"),
-        ("zh", "Chino"),
-        ("ar", "Árabe"),
-        ("tr", "Turco"),
-        ("sv", "Sueco"),
-        ("da", "Danés"),
-        ("no", "Noruego"),
-        ("fi", "Finés"),
-        ("cs", "Checo"),
-        ("hu", "Húngaro"),
-        ("el", "Griego"),
-        ("th", "Tailandés"),
-        ("vi", "Vietnamita"),
-        ("id", "Indonesio"),
-        ("he", "Hebreo"),
+        ("en", "English"),
+        ("fr", "French"),
+        ("de", "German"),
+        ("it", "Italian"),
+        ("es", "Spanish"),
+        ("pt", "Portuguese"),
+        ("nl", "Dutch"),
+        ("pl", "Polish"),
+        ("ru", "Russian"),
+        ("ja", "Japanese"),
+        ("ko", "Korean"),
+        ("zh", "Chinese"),
+        ("ar", "Arabic"),
+        ("tr", "Turkish"),
+        ("sv", "Swedish"),
+        ("da", "Danish"),
+        ("no", "Norwegian"),
+        ("fi", "Finnish"),
+        ("cs", "Czech"),
+        ("hu", "Hungarian"),
+        ("el", "Greek"),
+        ("th", "Thai"),
+        ("vi", "Vietnamese"),
+        ("id", "Indonesian"),
+        ("he", "Hebrew"),
         ("hi", "Hindi"),
     ] {
         if pad.contains(&format!("-{code}-")) {
-            // Español Latam mantiene su distinción.
+            // Spanish Latam keeps its distinction.
             if code == "es" && (pad.contains("-latam-") || pad.contains("-419-")) {
-                return Some("Español (Latam)".into());
+                return Some("Spanish (Latam)".into());
             }
             return Some(name.into());
         }
@@ -349,10 +355,46 @@ pub(crate) fn is_lang_file(name: &str) -> bool {
 pub(crate) fn lang_kind(name: &str) -> &'static str {
     let n = name.to_lowercase();
     if n.contains("string") || n.contains("text") {
-        "textos"
+        "text"
     } else if n.contains("audio") || n.ends_with(".obb") {
         "audio"
     } else {
-        "datos"
+        "data"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_is_english_and_spanish_is_translated() {
+        assert_eq!(tr("en", "Library"), "Library");
+        assert_eq!(tr("es", "Library"), "Biblioteca");
+        assert_eq!(tr("en", "Download"), "Download");
+        assert_eq!(tr("es", "Download"), "Descargar");
+    }
+
+    #[test]
+    fn internal_messages_pick_the_right_language() {
+        assert_eq!(
+            m("en", "Meta did not respond", "Meta no respondió"),
+            "Meta did not respond"
+        );
+        assert_eq!(
+            m("es", "Meta did not respond", "Meta no respondió"),
+            "Meta no respondió"
+        );
+    }
+
+    #[test]
+    fn language_names_are_source_english() {
+        assert_eq!(lang_detect("audio-en.ogg").as_deref(), Some("English"));
+        assert_eq!(
+            lang_detect("audio-es-Latam.ogg").as_deref(),
+            Some("Spanish (Latam)")
+        );
+        assert_eq!(lang_kind("shared_text.pak"), "text");
+        assert_eq!(tr("es", lang_kind("shared_text.pak")), "textos");
     }
 }

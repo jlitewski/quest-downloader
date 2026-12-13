@@ -1,4 +1,4 @@
-//! Estado de la aplicación y acciones.
+//! Application state and actions.
 
 mod downloads;
 mod library;
@@ -126,7 +126,7 @@ pub(crate) fn run() -> eframe::Result<()> {
             .with_inner_size([1100.0, 700.0])
             .with_min_inner_size([760.0, 540.0])
             .with_title("Quest Downloader - QD")
-            // Linux/Wayland: asocia la ventana con qd.desktop (icono/taskbar).
+            // Linux/Wayland: associates the window with qd.desktop (icon/taskbar).
             .with_app_id("qd")
             .with_icon(load_icon()),
         ..Default::default()

@@ -1,4 +1,4 @@
-//! Sondas de diagnóstico invocadas con `--probe-*`.
+//! Diagnostic probes invoked with `--probe-*`.
 
 use crate::error::QdResult;
 
@@ -54,12 +54,12 @@ pub(crate) fn handle() -> bool {
         let cookie = match crate::websess::rift_session() {
             Ok(c) => c,
             Err(e) => {
-                println!("PROBE rift ERR sesion: {e}");
+                println!("PROBE rift ERR session: {e}");
                 return true;
             }
         };
         println!("PROBE rift cookies_len={}", cookie.len());
-        // ¿Autoriza el CDN la sesión web? Primero con QD, luego con el navegador.
+        // Does the CDN authorize the web session? First with QD, then with the browser.
         let mani =
             format!("https://securecdn.oculus.com/binaries/download/?id={bid}&get_manifest=1");
         let http = match reqwest::blocking::Client::builder()
@@ -84,7 +84,7 @@ pub(crate) fn handle() -> bool {
             }
             Err(e) => println!("PROBE rift QD-direct: ERR {e}"),
         }
-        // Y con el propio navegador (misma TLS + cookies de sesión).
+        // And with the browser itself (same TLS + session cookies).
         let port = {
             let s = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             s.local_addr().unwrap().port()
@@ -93,7 +93,7 @@ pub(crate) fn handle() -> bool {
         let exe = match crate::browser::detect() {
             crate::browser::DefaultBrowser::Chromium(exe) => exe,
             _ => {
-                println!("PROBE rift navegador: sin chromium");
+                println!("PROBE rift browser: no chromium");
                 return true;
             }
         };
@@ -105,13 +105,13 @@ pub(crate) fn handle() -> bool {
         ) {
             Ok(mut child) => {
                 match crate::websess::browser_get_status(port, &mani, 60) {
-                    Ok(s) => println!("PROBE rift navegador: {s}"),
-                    Err(e) => println!("PROBE rift navegador: ERR {e}"),
+                    Ok(s) => println!("PROBE rift browser: {s}"),
+                    Err(e) => println!("PROBE rift browser: ERR {e}"),
                 }
                 let _ = child.kill();
                 let _ = child.wait();
             }
-            Err(e) => println!("PROBE rift navegador: ERR lanzar: {e}"),
+            Err(e) => println!("PROBE rift browser: ERR launch: {e}"),
         }
         return true;
     }
@@ -124,7 +124,7 @@ pub(crate) fn handle() -> bool {
         let exe = match crate::browser::detect() {
             crate::browser::DefaultBrowser::Chromium(exe) => exe,
             _ => {
-                println!("PROBE cookies ERR sin chromium");
+                println!("PROBE cookies ERR no chromium");
                 return true;
             }
         };
@@ -136,7 +136,7 @@ pub(crate) fn handle() -> bool {
         ) {
             Ok(c) => c,
             Err(e) => {
-                println!("PROBE cookies ERR lanzar: {e}");
+                println!("PROBE cookies ERR launch: {e}");
                 return true;
             }
         };
@@ -156,7 +156,7 @@ pub(crate) fn handle() -> bool {
         let (doc, vars) = p.split_once(',').unwrap_or(("", ""));
         match (|| -> QdResult<()> {
             let token = crate::meta_auth::profile_token()?;
-            let v = crate::meta_auth::query(&token, doc, vars, "sonda")?;
+            let v = crate::meta_auth::query(&token, doc, vars, "probe")?;
             let s = serde_json::to_string(&v).unwrap_or_default();
             println!("PROBE q len={}", s.len());
             println!("{}", s.chars().take(3000).collect::<String>());
@@ -175,7 +175,7 @@ pub(crate) fn handle() -> bool {
         match (|| -> QdResult<()> {
             let token = crate::meta_auth::profile_token()?;
             let vars = serde_json::json!({ "itemId": app, "hmdType": "EUREKA" }).to_string();
-            let item = crate::meta_auth::query(&token, "6549406941839522", &vars, "ficha")?
+            let item = crate::meta_auth::query(&token, "6549406941839522", &vars, "listing")?
                 .get("data")
                 .and_then(|d| d.get("item"))
                 .cloned()
@@ -191,7 +191,7 @@ pub(crate) fn handle() -> bool {
             println!("PROBE bin keys={keys:?}");
             let sid = bin.get("id").and_then(|v| v.as_str()).unwrap_or("");
             let vars = serde_json::json!({ "binaryID": sid }).to_string();
-            let detail = crate::meta_auth::query(&token, "4734929166632773", &vars, "detalle")?
+            let detail = crate::meta_auth::query(&token, "4734929166632773", &vars, "detail")?
                 .get("data")
                 .and_then(|d| d.get("node"))
                 .cloned()
@@ -277,7 +277,7 @@ pub(crate) fn handle() -> bool {
                     f.size,
                     url.chars().take(120).collect::<String>()
                 );
-                // Chequeo de alcance: ¿vale el token de perfil o el de entrega?
+                // Scope check: does the profile or the delivery token work?
                 let base = url
                     .split_once('?')
                     .map(|(b, _)| b)
@@ -301,7 +301,7 @@ pub(crate) fn handle() -> bool {
                     .map(|r| r.status().as_u16())
                     .unwrap_or(0);
                 println!("  DLCHECK delivery={c_dl} profile={c_prof}");
-                // Manifiesto Rift (protocolo PCVR).
+                // Rift manifest (PCVR protocol).
                 let u_mdl = format!("{base}?id={idq}&access_token={delivery}&get_manifest=1");
                 let u_mpr = format!("{base}?id={idq}&access_token={token}&get_manifest=1");
                 let m_dl = http
@@ -359,7 +359,7 @@ pub(crate) fn handle() -> bool {
     if std::env::args().any(|a| a == "--probe-page") {
         let out = (|| -> QdResult<serde_json::Value> {
             let token = crate::meta_auth::profile_token()?;
-            crate::meta_auth::query(&token, "4850747515044496", r#"{"first":200}"#, "pagina")
+            crate::meta_auth::query(&token, "4850747515044496", r#"{"first":200}"#, "page")
         })();
         match out {
             Ok(v) => {
@@ -394,8 +394,8 @@ pub(crate) fn handle() -> bool {
         return true;
     }
     if std::env::args().any(|a| a == "--probe-orders") {
-        // Abre Chromium temporal y captura su tráfico 5 min.
-        // El usuario se loguea a mano y abre la página de pedidos.
+        // Opens a temporary Chromium and captures its traffic for 5 min.
+        // The user logs in manually and opens the orders page.
         let port = {
             let s = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             s.local_addr().unwrap().port()
@@ -403,7 +403,7 @@ pub(crate) fn handle() -> bool {
         let profile = std::env::temp_dir().join(format!("qd-probe-{}", std::process::id()));
         std::fs::create_dir_all(&profile).ok();
         let Ok(exe) = crate::meta_auth::edge_path() else {
-            println!("PROBE orders: sin Chrome, Chromium ni Edge");
+            println!("PROBE orders: no Chrome, Chromium or Edge");
             return true;
         };
         let mut child = crate::browser::launch_chromium(
@@ -413,7 +413,7 @@ pub(crate) fn handle() -> bool {
             "https://www.meta.com/my/orders/?order_type=digital_products&timeFilter=ALL_TIME",
         )
         .unwrap();
-        println!("PROBE orders: loguéate en la ventana y abre tus pedidos. Capturando 5 min…");
+        println!("PROBE orders: sign in in the window and open your orders. Capturing for 5 min…");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
         let http = reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(3))
@@ -446,7 +446,7 @@ pub(crate) fn handle() -> bool {
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
         if ws_url.is_empty() {
-            println!("PROBE orders sin pestaña");
+            println!("PROBE orders no tab");
         } else if let Ok(mut ws) = crate::browser::Ws::connect("127.0.0.1", port, &ws_url) {
             ws.stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(1)))
@@ -505,11 +505,11 @@ pub(crate) fn handle() -> bool {
         let _ = child.kill();
         let _ = child.wait();
         std::fs::remove_dir_all(&profile).ok();
-        println!("PROBE orders fin");
+        println!("PROBE orders end");
         return true;
     }
     if std::env::args().any(|a| a == "--probe-orders2") {
-        // Como probe-orders pero guarda también los cuerpos de respuesta (local).
+        // Like probe-orders but also saves the response bodies (local).
         let port = {
             let s = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             s.local_addr().unwrap().port()
@@ -517,7 +517,7 @@ pub(crate) fn handle() -> bool {
         let profile = std::env::temp_dir().join(format!("qd-probe2-{}", std::process::id()));
         std::fs::create_dir_all(&profile).ok();
         let Ok(exe) = crate::meta_auth::edge_path() else {
-            println!("PROBE orders: sin Chrome, Chromium ni Edge");
+            println!("PROBE orders: no Chrome, Chromium or Edge");
             return true;
         };
         let mut child = crate::browser::launch_chromium(
@@ -527,7 +527,7 @@ pub(crate) fn handle() -> bool {
             "https://www.meta.com/my/orders/?order_type=digital_products&timeFilter=ALL_TIME",
         )
         .unwrap();
-        println!("PROBE orders2: loguéate, abre pedidos, espera 5 min…");
+        println!("PROBE orders2: sign in, open orders, wait 5 min…");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
         let http = reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(3))
@@ -575,10 +575,10 @@ pub(crate) fn handle() -> bool {
             }
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
-        println!("PROBE pestaña: {ws_title}");
+        println!("PROBE tab: {ws_title}");
         let outdir = std::env::temp_dir().join(format!("qd-orders-{}", std::process::id()));
         std::fs::create_dir_all(&outdir).ok();
-        println!("PROBE guardando en {}", outdir.display());
+        println!("PROBE saving to {}", outdir.display());
         if let Ok(mut ws) = crate::browser::Ws::connect("127.0.0.1", port, &ws_url) {
             ws.stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(1)))
@@ -620,7 +620,7 @@ pub(crate) fn handle() -> bool {
                         && !url.contains("rsrc.php")
                     {
                         id2url.insert(rid.clone(), url.clone());
-                        // Para la consulta de pedidos: guarda el cuerpo de la petición.
+                        // For the orders query: save the request body.
                         if url.contains("DollyAccountOrderHistory") || url.contains("api/graphql") {
                             let post = params
                                 .get("request")
@@ -632,11 +632,7 @@ pub(crate) fn handle() -> bool {
                                 let n = saved + 1000;
                                 let path = outdir.join(format!("req-{n}.txt"));
                                 std::fs::write(&path, format!("{url}\n\n{post}")).ok();
-                                println!(
-                                    "PROBE petición {} ({} bytes)",
-                                    path.display(),
-                                    post.len()
-                                );
+                                println!("PROBE request {} ({} bytes)", path.display(), post.len());
                             }
                         }
                     }
@@ -652,13 +648,13 @@ pub(crate) fn handle() -> bool {
                         let _ = url;
                     }
                 } else if v.get("id").is_some() {
-                    // Respuesta a getResponseBody (u otros).
+                    // Response to getResponseBody (or others).
                     if let Some(res) = v.get("result") {
                         if let Some(body) = res.get("body").and_then(|x| x.as_str()) {
                             saved += 1;
                             let path = outdir.join(format!("resp-{saved}.txt"));
                             std::fs::write(&path, body).ok();
-                            println!("PROBE guardada {} ({} bytes)", path.display(), body.len());
+                            println!("PROBE saved {} ({} bytes)", path.display(), body.len());
                         }
                     }
                 }
@@ -667,7 +663,7 @@ pub(crate) fn handle() -> bool {
         let _ = child.kill();
         let _ = child.wait();
         std::fs::remove_dir_all(&profile).ok();
-        println!("PROBE orders2 fin");
+        println!("PROBE orders2 end");
         return true;
     }
     if std::env::args().any(|a| a == "--probe-sync") {

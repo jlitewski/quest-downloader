@@ -1,4 +1,4 @@
-//! Diálogos modales: borrado, importación y descarga.
+//! Modal dialogs: deletion, import and download.
 
 use crate::app::App;
 use crate::lang::{lang_kind, tr};
@@ -8,26 +8,25 @@ use eframe::egui;
 
 impl App {
     pub(crate) fn ui_modals(&mut self, ctx: &egui::Context, lang: &str) {
-        // Modales
+        // Modals
         if self.confirm_del_all {
             let n = self.lib_total;
-            egui::Window::new(tr(lang, "Eliminar biblioteca"))
+            egui::Window::new(tr(lang, "Clear library"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.label(
-                        tr(lang, "¿Vaciar la Biblioteca ({n} fichas)?")
-                            .replace("{n}", &n.to_string()),
+                        tr(lang, "Clear the library ({n} cards)?").replace("{n}", &n.to_string()),
                     );
                     ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "Eliminar biblioteca")).clicked() {
+                        if ui.button(tr(lang, "Clear library")).clicked() {
                             store::library_clear();
                             self.selected = None;
                             self.refresh_library();
                             self.confirm_del_all = false;
                         }
-                        if ui.button(tr(lang, "Cancelar")).clicked() {
+                        if ui.button(tr(lang, "Cancel")).clicked() {
                             self.confirm_del_all = false;
                         }
                     });
@@ -41,35 +40,35 @@ impl App {
                 .find(|g| g.id == id)
                 .map(|g| g.name.clone())
                 .unwrap_or_default();
-            egui::Window::new(tr(lang, "Eliminar"))
+            egui::Window::new(tr(lang, "Delete"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.label(tr(lang, "¿Quitar «{n}» de la Biblioteca?").replace("{n}", &name));
+                    ui.label(tr(lang, "Remove «{n}» from the library?").replace("{n}", &name));
                     ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "Eliminar")).clicked() {
+                        if ui.button(tr(lang, "Delete")).clicked() {
                             store::library_remove(&id);
                             self.selected = None;
                             self.refresh_library();
                             self.confirm_del = false;
                         }
-                        if ui.button(tr(lang, "Cancelar")).clicked() {
+                        if ui.button(tr(lang, "Cancel")).clicked() {
                             self.confirm_del = false;
                         }
                     });
                 });
         }
         if self.import_open {
-            egui::Window::new(tr(lang, "Importar mis juegos"))
+            egui::Window::new(tr(lang, "Import my games"))
                 .collapsible(false)
                 .resizable(true)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.label(tr(lang, "Pega tus juegos (uno por línea):"));
+                    ui.label(tr(lang, "Paste your games (one per line):"));
                     ui.text_edit_multiline(&mut self.import_text);
                     ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "Importar")).clicked() {
+                        if ui.button(tr(lang, "Import")).clicked() {
                             let names: Vec<String> = self
                                 .import_text
                                 .lines()
@@ -108,7 +107,7 @@ impl App {
                                 tx.send(AsyncMsg::Search(vec![])).ok();
                             });
                         }
-                        if ui.button(tr(lang, "Cancelar")).clicked() {
+                        if ui.button(tr(lang, "Cancel")).clicked() {
                             self.import_open = false;
                         }
                     });
@@ -118,7 +117,7 @@ impl App {
             let mut go: Option<Vec<meta_auth::PlanFile>> = None;
             let mut close = false;
             if let Some(d) = self.plan_dlg.as_mut() {
-                let title = format!("{} {}", tr(lang, "Descargar"), d.app.name);
+                let title = format!("{} {}", tr(lang, "Download"), d.app.name);
                 egui::Window::new(title)
                     .collapsible(false)
                     .resizable(false)
@@ -134,25 +133,25 @@ impl App {
                             .map(|f| f.name.clone())
                             .unwrap_or_else(|| "base.apk".into());
                         let n_data = d.base.len().saturating_sub(1);
-                        ui.label(egui::RichText::new(tr(lang, "Contenido base")).strong());
+                        ui.label(egui::RichText::new(tr(lang, "Base content")).strong());
                         ui.label(format!(
                             "{} + {} {} — {} ({})",
                             apk,
                             n_data,
-                            tr(lang, "archivos de datos"),
+                            tr(lang, "data files"),
                             mb(base_total),
-                            tr(lang, "siempre incluido")
+                            tr(lang, "always included")
                         ));
                         ui.add_space(4.0);
                         egui::ScrollArea::vertical()
                             .max_height(380.0)
                             .show(ui, |ui| {
                                 if d.langs.is_empty() {
-                                    ui.label(tr(lang, "Sin datos opcionales."));
+                                    ui.label(tr(lang, "No optional data."));
                                 } else {
                                     ui.add_space(4.0);
                                     ui.label(
-                                        egui::RichText::new(tr(lang, "Idiomas (opcional)"))
+                                        egui::RichText::new(tr(lang, "Languages (optional)"))
                                             .strong(),
                                     );
                                     egui::Grid::new("langrows")
@@ -173,7 +172,7 @@ impl App {
                                                     tr(lang, pack),
                                                     kinds.join(" + "),
                                                     files.len(),
-                                                    tr(lang, "arch.")
+                                                    tr(lang, "files")
                                                 );
                                                 let tip = if files.len() <= 12 {
                                                     files
@@ -191,7 +190,7 @@ impl App {
                                                             .collect::<Vec<_>>()
                                                             .join("\n"),
                                                         files.len() - 12,
-                                                        tr(lang, "más")
+                                                        tr(lang, "more")
                                                     )
                                                 };
                                                 ui.checkbox(sel, "");
@@ -231,10 +230,10 @@ impl App {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.button(tr(lang, "Cancelar")).clicked() {
+                                    if ui.button(tr(lang, "Cancel")).clicked() {
                                         close = true;
                                     }
-                                    if ui.button(tr(lang, "Descargar")).clicked() {
+                                    if ui.button(tr(lang, "Download")).clicked() {
                                         go = Some(
                                             d.langs
                                                 .iter()

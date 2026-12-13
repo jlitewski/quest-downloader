@@ -1,4 +1,4 @@
-//! Integración con el escritorio: fuentes, navegador y carpetas.
+//! Desktop integration: fonts, browser and folders.
 
 use eframe::egui;
 
@@ -25,7 +25,7 @@ pub(crate) fn setup_fonts(ctx: &egui::Context) {
     }
 }
 
-/// Lanza un proceso sin bloquear y sin dejar zombis (espera en un hilo).
+/// Launches a process without blocking and without leaving zombies (waits in a thread).
 pub(crate) fn spawn_detached(mut cmd: std::process::Command) -> bool {
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -57,7 +57,7 @@ pub(crate) fn open_url(url: &str) {
             return;
         }
     }
-    // $BROWSER como último recurso (admite "prog arg...").
+    // $BROWSER as a last resort (accepts "prog arg...").
     if let Some(list) = std::env::var_os("BROWSER") {
         let list = list.to_string_lossy().into_owned();
         for entry in list.split(':') {
@@ -99,8 +99,8 @@ pub(crate) fn load_ui_icon(
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let (w, h) = (img.width(), img.height());
     let keep_h = ((h as f32 * (1.0 - crop_bottom)) as u32).max(1);
-    // Estilo viejo (fondo blanco opaco): el blanco es fondo -> transparente.
-    // Estilo nuevo (fondo ya transparente): se conserva tal cual.
+    // Old style (opaque white background): white is background -> transparent.
+    // New style (already transparent background): kept as is.
     let corners = [
         img.get_pixel(0, 0),
         img.get_pixel(w - 1, 0),
@@ -124,7 +124,7 @@ pub(crate) fn load_ui_icon(
             } else if p[0] > 235 && p[1] > 235 && p[2] > 235 {
                 buf.extend_from_slice(&[0, 0, 0, 0]);
             } else {
-                // Icono en blanco puro, conserva el alfa original (antialias).
+                // Pure white icon, keeps the original alpha (antialiasing).
                 buf.extend_from_slice(&[255, 255, 255, p[3]]);
             }
         }

@@ -1,4 +1,4 @@
-//! Sincronización con Meta: biblioteca, pedidos, vinculación.
+//! Sync with Meta: library, orders, linking.
 
 use crate::app::App;
 use crate::error::QdResult;
@@ -14,10 +14,10 @@ impl App {
         self.syncing = true;
         self.bypass_500 = false;
         self.pre_sync_owned = store::library_all().iter().filter(|g| g.owned).count();
-        self.status = tr(&self.lang, "Sincronizando biblioteca…");
+        self.status = tr(&self.lang, "Syncing library…");
         let tx = self.tx.clone();
         let pid = std::process::id();
-        crate::meta_auth::note("sync", &format!("hilo pid={pid}"));
+        crate::meta_auth::note("sync", &format!("thread pid={pid}"));
         std::thread::spawn(move || {
             let out = (|| -> QdResult<SyncPage> {
                 let token = meta_auth::profile_token()?;
@@ -26,7 +26,7 @@ impl App {
             })();
             match &out {
                 Ok(page) => {
-                    crate::meta_auth::note("sync", &format!("enviando {} juegos", page.games.len()))
+                    crate::meta_auth::note("sync", &format!("sending {} games", page.games.len()))
                 }
                 Err(e) => crate::meta_auth::note("sync", &format!("error: {e}")),
             }
@@ -39,8 +39,8 @@ impl App {
             return;
         }
         self.syncing = true;
-        self.status = tr(&self.lang, "Importando pedidos… sigue en la ventana");
-        crate::meta_auth::note("pedidos", "importando");
+        self.status = tr(&self.lang, "Importing orders… stay in the window");
+        crate::meta_auth::note("orders", "importing");
         let tx = self.tx.clone();
         let ptx = self.tx.clone();
         std::thread::spawn(move || {
@@ -74,7 +74,7 @@ impl App {
         });
     }
 
-    /// Alta con antiduplicado por nombre. Devuelve cuántos entran nuevos.
+    /// Insert with dedupe by name. Returns how many are new.
     pub(crate) fn insert_import_games(games: &[meta_auth::LibGame]) -> usize {
         let mut known: std::collections::HashSet<String> = store::library_all()
             .iter()
@@ -113,8 +113,8 @@ impl App {
     }
 
     pub(crate) fn apply_import_orders(&mut self, games: Vec<meta_auth::LibGame>) {
-        // Alta sin borrar: no toca lo que ya hay (el sync con 500 no vacía nada).
-        // Sin repetidos por nombre (bundles expandidos, ediciones).
+        // Insert without deleting: does not touch existing entries (a sync with 500 empties nothing).
+        // No duplicates by name (expanded bundles, editions).
         Self::insert_import_games(&games);
         self.syncing = false;
         self.refresh_library();
@@ -156,12 +156,12 @@ impl App {
         }
         store::library_add_batch(&fresh);
         store::library_set_owned_batch(&ids, true);
-        // Sin auto-desmarque: el sync es parcial (primera página) y
-        // desmarcaría juegos del bypass. Solo suma y confirma.
+        // No auto-uncheck: the sync is partial (first page) and
+        // it would uncheck games from the bypass. It only adds and confirms.
         //
-        // El enriquecimiento (precio/tamaño/paquete) va en segundo plano:
-        // hacer aquí una petición HTTP por juego congelaba la UI hasta que
-        // terminaba todo el catálogo.
+        // Enrichment (price/size/package) runs in the background:
+        // doing one HTTP request per game here froze the UI until
+        // the whole catalog finished.
         self.syncing = false;
         self.status.clear();
         self.refresh_library();
@@ -185,7 +185,7 @@ impl App {
             return;
         }
         self.linking = true;
-        self.status = tr(&self.lang, "Vinculando… completa el navegador");
+        self.status = tr(&self.lang, "Linking… finish in the browser");
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             tx.send(AsyncMsg::Linked(meta_auth::sign_in())).ok();

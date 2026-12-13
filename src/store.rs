@@ -1,4 +1,4 @@
-//! Persistencia local (sqlite): ajustes, biblioteca y descargas.
+//! Local persistence (sqlite): settings, library and downloads.
 
 use rusqlite::{params, Connection};
 use serde_json::Value;
@@ -29,7 +29,7 @@ fn writable(dir: &PathBuf) -> bool {
     true
 }
 
-/// Restringe un directorio a `0700` (Unix). En Windows no hace nada.
+/// Restricts a directory to `0700` (Unix). Does nothing on Windows.
 pub(crate) fn secure_dir(path: &std::path::Path) {
     #[cfg(unix)]
     {
@@ -40,7 +40,7 @@ pub(crate) fn secure_dir(path: &std::path::Path) {
     let _ = path;
 }
 
-/// Restringe un fichero a `0600` (Unix). En Windows no hace nada.
+/// Restricts a file to `0600` (Unix). Does nothing on Windows.
 pub(crate) fn secure_file(path: &std::path::Path) {
     #[cfg(unix)]
     {
@@ -57,7 +57,7 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// `$VAR` si existe; si no, `$HOME/<fallback>`.
+/// `$VAR` if it exists; otherwise `$HOME/<fallback>`.
 fn xdg_dir(var: &str, fallback: &str) -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(var).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(dir));
@@ -69,14 +69,14 @@ fn user_base() -> PathBuf {
     if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
         return PathBuf::from(dir).join("QD");
     }
-    // Linux/macOS: XDG data dir o ~/.local/share.
+    // Linux/macOS: XDG data dir or ~/.local/share.
     xdg_dir("XDG_DATA_HOME", ".local/share")
         .unwrap_or_else(base_dir)
         .join("QD")
 }
 
-/// Junto al EXE si se puede escribir; si no (p. ej. `C:\Program Files`),
-/// en `%LOCALAPPDATA%\QD` o `$XDG_DATA_HOME/QD`.
+/// Next to the EXE if it is writable; otherwise (e.g. `C:\Program Files`),
+/// in `%LOCALAPPDATA%\QD` or `$XDG_DATA_HOME/QD`.
 pub fn portable_base() -> PathBuf {
     use std::sync::OnceLock;
     static BASE: OnceLock<PathBuf> = OnceLock::new();
@@ -87,7 +87,7 @@ pub fn portable_base() -> PathBuf {
         } else {
             user_base()
         };
-        // El directorio de datos guarda tokens, base de datos y perfil web.
+        // The data directory stores tokens, the database and the web profile.
         std::fs::create_dir_all(base.join("data")).ok();
         secure_dir(&base.join("data"));
         base
@@ -95,7 +95,7 @@ pub fn portable_base() -> PathBuf {
     .clone()
 }
 
-/// `true` si los datos viven junto al ejecutable en vez de en XDG.
+/// `true` if the data lives next to the executable instead of in XDG.
 pub fn is_portable() -> bool {
     portable_base() == base_dir()
 }
@@ -104,7 +104,7 @@ pub fn app_dir() -> PathBuf {
     portable_base().join("data")
 }
 
-/// Caché regenerable (portadas). En modo portable sigue junto a los datos.
+/// Regenerable cache (covers). In portable mode it stays next to the data.
 pub fn cache_root() -> PathBuf {
     if is_portable() || cfg!(windows) {
         app_dir()
@@ -115,7 +115,7 @@ pub fn cache_root() -> PathBuf {
     }
 }
 
-/// Logs y estado no esencial.
+/// Logs and non-essential state.
 pub fn state_root() -> PathBuf {
     if is_portable() || cfg!(windows) {
         portable_base()
@@ -132,7 +132,7 @@ pub fn state_root() -> PathBuf {
     }
 }
 
-/// Carpeta de descargas del usuario (`XDG_DOWNLOAD_DIR` o `~/Downloads`).
+/// User's downloads folder (`XDG_DOWNLOAD_DIR` or `~/Downloads`).
 fn xdg_download_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("XDG_DOWNLOAD_DIR").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(dir));
@@ -170,7 +170,7 @@ pub fn download_dir() -> PathBuf {
     }
 }
 
-/// Renombra `datos/`→`data/` y `Descargas/`→`Downloads/` conservando el contenido.
+/// Renames `datos/`→`data/` and `Descargas/`→`Downloads/` keeping the contents.
 pub fn migrate_dirs() {
     for base in [base_dir(), user_base()] {
         for (old, new) in [("datos", "data"), ("Descargas", "Downloads")] {
@@ -187,14 +187,14 @@ pub fn covers_dir() -> PathBuf {
     cache_root().join("covers_v2")
 }
 
-/// Número máximo de conexiones inactivas que se conservan para reutilizar.
+/// Maximum number of idle connections kept for reuse.
 const MAX_IDLE: usize = 8;
 
-/// Pool mínimo de conexiones SQLite.
+/// Minimal SQLite connection pool.
 ///
-/// Abrir una conexión por operación repetía el handshake, los PRAGMA y la
-/// validación del esquema. Aquí se reciclan entre llamadas (WAL permite
-/// lectores concurrentes) y el esquema se migra una sola vez por proceso.
+/// Opening a connection per operation repeated the handshake, the PRAGMAs and
+/// the schema validation. Here they are recycled between calls (WAL allows
+/// concurrent readers) and the schema is migrated only once per process.
 struct Pool {
     db: PathBuf,
     idle: Mutex<Vec<Connection>>,
@@ -227,7 +227,7 @@ impl Pool {
         })
     }
 
-    /// Crea/actualiza el esquema una sola vez; el resto de conexiones ya lo ven.
+    /// Creates/updates the schema only once; the remaining connections already see it.
     fn migrate(&self, cx: &Connection) -> rusqlite::Result<()> {
         if self.ready.load(Ordering::Acquire) {
             return Ok(());
@@ -241,7 +241,7 @@ impl Pool {
     }
 }
 
-/// Conexión prestada por el pool; la devuelve al soltarse.
+/// Connection borrowed from the pool; returns it on drop.
 struct PooledConnection<'a> {
     pool: &'a Pool,
     conn: Option<Connection>,
@@ -251,14 +251,14 @@ impl std::ops::Deref for PooledConnection<'_> {
     type Target = Connection;
 
     fn deref(&self) -> &Connection {
-        // INVARIANTE: `conn` solo se vacía en `Drop`.
-        self.conn.as_ref().expect("conexión activa")
+        // INVARIANT: `conn` is only emptied in `Drop`.
+        self.conn.as_ref().expect("active connection")
     }
 }
 
 impl std::ops::DerefMut for PooledConnection<'_> {
     fn deref_mut(&mut self) -> &mut Connection {
-        self.conn.as_mut().expect("conexión activa")
+        self.conn.as_mut().expect("active connection")
     }
 }
 
@@ -278,7 +278,7 @@ fn open_connection(db: &std::path::Path) -> rusqlite::Result<Connection> {
         static SECURED: OnceLock<()> = OnceLock::new();
         SECURED.get_or_init(|| secure_file(db));
     }
-    // Mejor esfuerzo: una BD de solo lectura debe seguir siendo legible.
+    // Best effort: a read-only DB must remain readable.
     let _ = cx.busy_timeout(std::time::Duration::from_secs(5));
     let _: rusqlite::Result<String> = cx.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0));
     let _ = cx.pragma_update(None, "synchronous", "NORMAL");
@@ -438,10 +438,10 @@ pub fn library_add(game: &Game) {
     }
 }
 
-/// Alta/actualización en lote con una sola conexión y transacción.
+/// Batch insert/update with a single connection and transaction.
 ///
-/// Cada `conn()` valida el esquema; con cientos de filas, abrir una conexión
-/// por juego bloqueaba la UI durante segundos.
+/// Each `conn()` validates the schema; with hundreds of rows, opening a
+/// connection per game blocked the UI for seconds.
 pub fn library_add_batch(games: &[Game]) {
     if games.is_empty() {
         return;
@@ -454,7 +454,7 @@ pub fn library_add_batch(games: &[Game]) {
     tx.commit().ok();
 }
 
-/// Marca propiedad en lote con una sola conexión y transacción.
+/// Marks ownership in batch with a single connection and transaction.
 pub fn library_set_owned_batch(ids: &[String], owned: bool) {
     if ids.is_empty() {
         return;
@@ -546,14 +546,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("qd-pool-{}", std::process::id()));
         let pool = Pool::new(dir.join("pool.db"));
 
-        let cx = pool.checkout().expect("conexión");
-        let one: i64 = cx
-            .query_row("SELECT 1", [], |r| r.get(0))
-            .expect("consulta");
+        let cx = pool.checkout().expect("connection");
+        let one: i64 = cx.query_row("SELECT 1", [], |r| r.get(0)).expect("query");
         drop(cx);
 
         assert_eq!(one, 1);
-        assert_eq!(lock(&pool.idle).len(), 1, "la conexión debe volver al pool");
+        assert_eq!(
+            lock(&pool.idle).len(),
+            1,
+            "the connection must return to the pool"
+        );
         drop(pool);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -571,7 +573,7 @@ mod tests {
         library_remove(&id);
         assert!(
             row.is_some_and(|g| g.owned),
-            "la fila de prueba debe existir y estar owned"
+            "the test row must exist and be owned"
         );
     }
 }

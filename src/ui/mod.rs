@@ -1,4 +1,4 @@
-//! Interfaz: ventana principal, paneles y páginas.
+//! Interface: main window, panels and pages.
 
 mod dialogs;
 mod pages;

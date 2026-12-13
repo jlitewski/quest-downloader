@@ -1,11 +1,11 @@
-//! Errores tipados de QD.
+//! Typed errors for QD.
 //!
-//! Un único error de aplicación con variantes por dominio. Evita comparar
-//! cadenas para decidir el flujo (timeouts, sesión caducada, HTTP 500) y
-//! centraliza en [`Display`] el mensaje que ve el usuario.
+//! A single application error with per-domain variants. Avoids comparing
+//! strings to decide the flow (timeouts, expired session, HTTP 500) and
+//! centralizes the message the user sees in [`Display`].
 //!
-//! Las variantes con `source` conservan la cadena original para diagnóstico;
-//! [`std::error::Error::source`] la expone a quien quiera inspeccionarla.
+//! Variants with `source` keep the original chain for diagnostics;
+//! [`std::error::Error::source`] exposes it to anyone who wants to inspect it.
 
 use std::fmt;
 
@@ -13,10 +13,10 @@ use crate::lang::m;
 
 pub(crate) type QdResult<T> = Result<T, QdError>;
 
-/// Error de aplicación.
+/// Application error.
 #[derive(Debug)]
 pub(crate) enum QdError {
-    // --- Cuenta y credenciales ---
+    // --- Account and credentials ---
     NotLinked,
     SessionExpired,
     NoChallenge,
@@ -29,7 +29,7 @@ pub(crate) enum QdError {
     InvalidFileId,
     NotEntitled,
 
-    // --- Datos devueltos por Meta ---
+    // --- Data returned by Meta ---
     NotPcBuild,
     NoDownloadableZip,
     NotQuestBuild,
@@ -38,7 +38,7 @@ pub(crate) enum QdError {
     IncompleteAssets,
     Data(String),
 
-    // --- Red y protocolos ---
+    // --- Network and protocols ---
     Network {
         context: String,
         source: reqwest::Error,
@@ -69,7 +69,7 @@ pub(crate) enum QdError {
     WindowNotOpen,
     SignInExpired,
 
-    // --- Procesos y almacenamiento local ---
+    // --- Local processes and storage ---
     Transport {
         context: String,
         source: std::io::Error,
@@ -82,13 +82,13 @@ pub(crate) enum QdError {
         context: String,
         source: std::io::Error,
     },
-    /// Solo lo produce DPAPI en Windows; en Linux nunca se construye.
+    /// Only produced by DPAPI on Windows; never constructed on Linux.
     #[cfg_attr(not(windows), allow(dead_code))]
     Crypto,
     Json(serde_json::Error),
     Db(rusqlite::Error),
 
-    // --- Mensajes ya localizados / no clasificados ---
+    // --- Already localized / unclassified messages ---
     Unsupported(String),
     Message(String),
 }
@@ -142,7 +142,7 @@ impl QdError {
         Self::Timeout { context }
     }
 
-    /// ¿Es un timeout de transporte? Sustituye al antiguo `is_timeout(&str)`.
+    /// Is it a transport timeout? Replaces the old `is_timeout(&str)`.
     pub(crate) fn is_timeout(&self) -> bool {
         match self {
             Self::Timeout { .. } => true,
@@ -155,7 +155,7 @@ impl QdError {
         }
     }
 
-    /// ¿Fue el error 500 de Meta (se ofrece el bypass de biblioteca)?
+    /// Was it Meta's 500 error (is the library bypass offered)?
     pub(crate) fn is_http_500(&self) -> bool {
         matches!(
             self,
@@ -172,88 +172,71 @@ impl fmt::Display for QdError {
         let text = match self {
             Self::NotLinked => m(
                 &lang,
-                "Sin vincular: pulsa Vincular cuenta Meta.",
-                "Not linked: press Link Meta account.",
+                "Not linked: press Link Meta account.", "Sin vincular: pulsa Vincular cuenta Meta.",
             ),
             Self::SessionExpired => m(
                 &lang,
-                "Tu sesión de Meta caducó. Desvincula y vuelve a vincular.",
-                "Your Meta session expired. Unlink and link again.",
+                "Your Meta session expired. Unlink and link again.", "Tu sesión de Meta caducó. Desvincula y vuelve a vincular.",
             ),
             Self::NoChallenge => m(
                 &lang,
-                "Meta no devolvió el desafío de inicio de sesión.",
-                "Meta did not return the sign-in challenge.",
+                "Meta did not return the sign-in challenge.", "Meta no devolvió el desafío de inicio de sesión.",
             ),
             Self::SessionMismatch => m(
                 &lang,
-                "La respuesta no coincide con esta sesión.",
-                "The response does not match this session.",
+                "The response does not match this session.", "La respuesta no coincide con esta sesión.",
             ),
             Self::NoCredentials => m(
                 &lang,
-                "Meta no devolvió credenciales.",
-                "Meta did not return credentials.",
+                "Meta did not return credentials.", "Meta no devolvió credenciales.",
             ),
             Self::NoAccountToken => m(
                 &lang,
-                "Meta no devolvió el token de cuenta.",
-                "Meta did not return the account token.",
+                "Meta did not return the account token.", "Meta no devolvió el token de cuenta.",
             ),
             Self::NoProfileToken => m(
                 &lang,
-                "Meta no devolvió el token del perfil Quest.",
-                "Meta did not return the Quest profile token.",
+                "Meta did not return the Quest profile token.", "Meta no devolvió el token del perfil Quest.",
             ),
             Self::NoLibrary => m(
                 &lang,
-                "Meta no devolvió tu biblioteca. Vuelve a vincular.",
-                "Meta did not return your library. Link again.",
+                "Meta did not return your library. Link again.", "Meta no devolvió tu biblioteca. Vuelve a vincular.",
             ),
             Self::NoDownloadToken => m(
                 &lang,
-                "Meta no devolvió el token de descarga. Vuelve a vincular.",
-                "Meta did not return the download token. Link again.",
+                "Meta did not return the download token. Link again.", "Meta no devolvió el token de descarga. Vuelve a vincular.",
             ),
             Self::InvalidFileId => m(
                 &lang,
-                "Meta devolvió un id de archivo inválido.",
-                "Meta returned an invalid file id.",
+                "Meta returned an invalid file id.", "Meta devolvió un id de archivo inválido.",
             ),
             Self::NotEntitled => m(
                 &lang,
-                "Este juego no está en tu cuenta de Meta. Añádelo en la Meta Store antes de descargar.",
-                "This game is not in your Meta account. Add it in the Meta Store before downloading.",
+                "This game is not in your Meta account. Add it in the Meta Store before downloading.", "Este juego no está en tu cuenta de Meta. Añádelo en la Meta Store antes de descargar.",
             ),
             Self::NotPcBuild => m(
                 &lang,
-                "Lo que devolvió Meta no es un build de PC.",
-                "What Meta returned is not a PC build.",
+                "What Meta returned is not a PC build.", "Lo que devolvió Meta no es un build de PC.",
             ),
             Self::NoDownloadableZip => m(
                 &lang,
-                "Meta no devolvió ZIP descargable.",
-                "Meta did not return a downloadable ZIP.",
+                "Meta did not return a downloadable ZIP.", "Meta no devolvió ZIP descargable.",
             ),
             Self::NotQuestBuild => m(
                 &lang,
-                "Meta no devolvió un build de Quest para este juego.",
-                "Meta did not return a Quest build for this game.",
+                "Meta did not return a Quest build for this game.", "Meta no devolvió un build de Quest para este juego.",
             ),
             Self::NoQuestBuild => m(
                 &lang,
-                "Meta no devolvió ningún build descargable de Quest.",
-                "Meta did not return any downloadable Quest build.",
+                "Meta did not return any downloadable Quest build.", "Meta no devolvió ningún build descargable de Quest.",
             ),
             Self::NotQuestApk => m(
                 &lang,
-                "Lo que devolvió Meta no es un APK de Quest.",
-                "What Meta returned is not a Quest APK.",
+                "What Meta returned is not a Quest APK.", "Lo que devolvió Meta no es un APK de Quest.",
             ),
             Self::IncompleteAssets => m(
                 &lang,
-                "Meta devolvió una lista incompleta; no se descarga nada.",
-                "Meta returned an incomplete list; nothing will be downloaded.",
+                "Meta returned an incomplete list; nothing will be downloaded.", "Meta devolvió una lista incompleta; no se descarga nada.",
             ),
             Self::Data(msg) | Self::Protocol(msg) | Self::Unsupported(msg) | Self::Message(msg) => {
                 msg.clone()
@@ -266,58 +249,51 @@ impl fmt::Display for QdError {
                 }
             }
             Self::Timeout { context } => {
-                format!("{context}: {}", m(&lang, "tiempo agotado", "timed out"))
+                format!("{context}: {}", m(&lang, "timed out", "tiempo agotado"))
             }
             Self::Closed { before_finish } => {
                 if *before_finish {
                     m(
                         &lang,
-                        "La ventana de Meta se cerró antes de terminar.",
-                        "The Meta window closed before finishing.",
+                        "The Meta window closed before finishing.", "La ventana de Meta se cerró antes de terminar.",
                     )
                 } else {
-                    m(&lang, "La ventana de Meta se cerró.", "The Meta window closed.")
+                    m(&lang, "The Meta window closed.", "La ventana de Meta se cerró.")
                 }
             }
             Self::Rejected { step, status, code } => format!(
                 "{step}: {} (http={status}, code={code}). {}",
                 m(
                     &lang,
-                    "Meta rechazó la petición",
-                    "Meta rejected the request"
+                    "Meta rejected the request", "Meta rechazó la petición"
                 ),
                 m(
                     &lang,
-                    "Desvincula y vuelve a vincular.",
-                    "Unlink and link again."
+                    "Unlink and link again.", "Desvincula y vuelve a vincular."
                 )
             ),
             Self::Http500 { step, code } => format!(
                 "{step}: {} ({code}). {}",
-                m(&lang, "Meta devolvió 500", "Meta returned 500"),
+                m(&lang, "Meta returned 500", "Meta devolvió 500"),
                 m(
                     &lang,
-                    "Suele ser de la cuenta: completa la verificación pendiente en meta.com, cierra sesiones antiguas y vuelve a vincular.",
-                    "It is usually the account: complete the pending verification at meta.com, close old sessions and link again."
+                    "It is usually the account: complete the pending verification at meta.com, close old sessions and link again.", "Suele ser de la cuenta: completa la verificación pendiente en meta.com, cierra sesiones antiguas y vuelve a vincular."
                 )
             ),
             Self::Http { context, status } => format!("{context}: HTTP {status}."),
-            Self::NoPage => m(&lang, "Sin pestaña.", "No browser tab."),
-            Self::NoCookies => m(&lang, "Sin cookies de sesión.", "No session cookies."),
+            Self::NoPage => m(&lang, "No browser tab.", "Sin pestaña."),
+            Self::NoCookies => m(&lang, "No session cookies.", "Sin cookies de sesión."),
             Self::NoLogin => m(
                 &lang,
-                "La sesión de pedidos no está iniciada.",
-                "The orders session is not signed in.",
+                "The orders session is not signed in.", "La sesión de pedidos no está iniciada.",
             ),
             Self::WindowNotOpen => m(
                 &lang,
-                "La ventana de Meta no se abrió.",
-                "The Meta window did not open.",
+                "The Meta window did not open.", "La ventana de Meta no se abrió.",
             ),
             Self::SignInExpired => m(
                 &lang,
-                "El inicio de sesión caducó.",
-                "Sign-in expired.",
+                "Sign-in expired.", "El inicio de sesión caducó.",
             ),
             Self::Transport { context, source } | Self::Launch { context, source } => {
                 format!("{context}: {source}")
@@ -329,8 +305,8 @@ impl fmt::Display for QdError {
                     format!("{context}: {source}")
                 }
             }
-            Self::Crypto => m(&lang, "DPAPI falló.", "DPAPI failed."),
-            Self::Json(e) => format!("{}: {e}", m(&lang, "Respuesta inválida", "Invalid response")),
+            Self::Crypto => m(&lang, "DPAPI failed.", "DPAPI falló."),
+            Self::Json(e) => format!("{}: {e}", m(&lang, "Invalid response", "Respuesta inválida")),
             Self::Db(e) => e.to_string(),
         };
         f.write_str(&text)
@@ -396,12 +372,12 @@ mod tests {
     #[test]
     fn server_errors_are_classified() {
         assert!(QdError::Http500 {
-            step: "biblioteca".into(),
+            step: "library".into(),
             code: "1".into()
         }
         .is_http_500());
         assert!(QdError::Rejected {
-            step: "biblioteca".into(),
+            step: "library".into(),
             status: 500,
             code: "1".into()
         }

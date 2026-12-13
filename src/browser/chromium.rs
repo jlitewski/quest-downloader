@@ -1,4 +1,4 @@
-//! Chromium: lanzamiento, CDP y captura de red.
+//! Chromium: launch, CDP and network capture.
 
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -24,7 +24,7 @@ pub(crate) fn launch_chromium(
         .spawn()
 }
 
-/// Chromium sin ventana (mismo perfil): si la sesión vale, todo invisible.
+/// Headless Chromium (same profile): if the session is valid, everything stays invisible.
 pub(crate) fn launch_chromium_headless(
     exe: &str,
     port: u16,
@@ -102,7 +102,7 @@ fn page_ws(port: u16, deadline: Instant) -> QdResult<Ws> {
     }
 }
 
-/// Sesión CDP de una pestaña, con cola de eventos y captura de red.
+/// CDP session for one tab, with an event queue and network capture.
 pub(crate) struct ChromiumEngine {
     ws: Ws,
     next: u32,
@@ -120,8 +120,8 @@ impl ChromiumEngine {
         })
     }
 
-    /// Envía un comando CDP sin esperar su respuesta (la respuesta llega como
-    /// evento con `id` en `network_pump`).
+    /// Sends a CDP command without waiting for its response (the response arrives
+    /// as an event with `id` in `network_pump`).
     fn send_cmd(&mut self, method: &str, params: &str) -> QdResult<u32> {
         self.next += 1;
         let id = self.next;
@@ -131,7 +131,7 @@ impl ChromiumEngine {
         Ok(id)
     }
 
-    /// Envía un comando CDP y espera la respuesta con su mismo `id`.
+    /// Sends a CDP command and waits for the response with the same `id`.
     pub(crate) fn request(&mut self, method: &str, params: &str) -> QdResult<Value> {
         let id = self.send_cmd(method, params)?;
         let t0 = Instant::now();
@@ -152,7 +152,7 @@ impl ChromiumEngine {
         self.pending.clear();
     }
 
-    /// Siguiente evento CDP (cola primero, luego socket). `None` en timeout.
+    /// Next CDP event (queue first, then socket). `None` on timeout.
     pub(crate) fn next_event(&mut self) -> Option<Value> {
         let text = if self.pending.is_empty() {
             self.ws.recv_text().ok()?
@@ -199,7 +199,7 @@ impl Engine for ChromiumEngine {
                     let t = ex.get("text").and_then(|x| x.as_str()).unwrap_or("?");
                     let line = ex.get("lineNumber").and_then(|x| x.as_u64()).unwrap_or(0);
                     let col = ex.get("columnNumber").and_then(|x| x.as_u64()).unwrap_or(0);
-                    crate::meta_auth::note("pedidos", &format!("JS exc {t} @{line}:{col}"));
+                    crate::meta_auth::note("orders", &format!("JS exc {t} @{line}:{col}"));
                 }
                 v.pointer("/result/result/value")
                     .and_then(|x| x.as_str())
@@ -207,7 +207,7 @@ impl Engine for ChromiumEngine {
                     .unwrap_or_default()
             }
             Err(e) => {
-                crate::meta_auth::note("pedidos", &format!("JS eval err: {e}"));
+                crate::meta_auth::note("orders", &format!("JS eval err: {e}"));
                 String::new()
             }
         }
@@ -215,10 +215,10 @@ impl Engine for ChromiumEngine {
 
     fn network_enable(&mut self) -> QdResult<()> {
         self.request("Network.enable", "{}")?;
-        // Sin caché: si no, las respuestas vienen 304/vacías y no hay cuerpos.
+        // No cache: otherwise responses come back 304/empty and there are no bodies.
         match self.request("Network.setCacheDisabled", r#"{"cacheDisabled":true}"#) {
-            Ok(_) => crate::meta_auth::note("pedidos", "caché CDP off"),
-            Err(e) => crate::meta_auth::note("pedidos", &format!("caché CDP err: {e}")),
+            Ok(_) => crate::meta_auth::note("orders", "CDP cache off"),
+            Err(e) => crate::meta_auth::note("orders", &format!("CDP cache err: {e}")),
         }
         Ok(())
     }
@@ -226,8 +226,8 @@ impl Engine for ChromiumEngine {
     fn network_pump(&mut self, secs: u64) -> NetworkBatch {
         let mut batch = NetworkBatch::default();
         let t0 = Instant::now();
-        let mut wanted: Vec<(String, String)> = vec![]; // (requestId, método+url)
-        let mut sent: Vec<(u64, String, String)> = vec![]; // (id CDP, requestId, url)
+        let mut wanted: Vec<(String, String)> = vec![]; // (requestId, method+url)
+        let mut sent: Vec<(u64, String, String)> = vec![]; // (CDP id, requestId, url)
         loop {
             if t0.elapsed() >= Duration::from_secs(secs) {
                 break;
@@ -267,14 +267,14 @@ impl Engine for ChromiumEngine {
                         .chars()
                         .rev()
                         .collect();
-                    crate::meta_auth::note("pedidos", &format!("POST {tail}"));
+                    crate::meta_auth::note("orders", &format!("POST {tail}"));
                 }
                 if (url.contains("/a/fl") || url.contains("api/graphql"))
                     && !url.contains("rsrc.php")
                 {
                     wanted.push((rid.to_string(), format!("{m} {url}")));
                     batch.stats.requests += 1;
-                    // Guarda el cuerpo de la consulta de datos para paginarla luego.
+                    // Stores the data query body to paginate it later.
                     if url.contains("api/graphql") && self.order_query.is_none() {
                         if let Some(pd) = params
                             .get("request")
@@ -284,8 +284,8 @@ impl Engine for ChromiumEngine {
                             if pd.contains("SubscriptionsQuery") {
                                 self.order_query = Some(pd.to_string());
                                 crate::meta_auth::note(
-                                    "pedidos",
-                                    &format!("consulta POST len={}", pd.len()),
+                                    "orders",
+                                    &format!("POST query len={}", pd.len()),
                                 );
                             }
                         }
@@ -311,10 +311,7 @@ impl Engine for ChromiumEngine {
                         .chars()
                         .rev()
                         .collect();
-                    crate::meta_auth::note(
-                        "pedidos",
-                        &format!("rr {status} cache={cached} {tail}"),
-                    );
+                    crate::meta_auth::note("orders", &format!("rr {status} cache={cached} {tail}"));
                 }
             } else if method == "Network.loadingFinished" {
                 let rid = params
@@ -337,7 +334,7 @@ impl Engine for ChromiumEngine {
                 }
             } else if v.get("id").is_some() {
                 if let Some(err) = v.get("error") {
-                    crate::meta_auth::note("pedidos", &format!("cuerpo error: {err}"));
+                    crate::meta_auth::note("orders", &format!("body error: {err}"));
                 } else if let Some(body) = v.pointer("/result/body").and_then(|x| x.as_str()) {
                     let gid = v.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
                     let u = sent
@@ -353,7 +350,7 @@ impl Engine for ChromiumEngine {
                         .chars()
                         .rev()
                         .collect();
-                    crate::meta_auth::note("pedidos", &format!("cuerpo len={} {tail}", body.len()));
+                    crate::meta_auth::note("orders", &format!("body len={} {tail}", body.len()));
                     if body.len() > 500 {
                         batch.stats.bodies += 1;
                     }
@@ -387,7 +384,7 @@ impl Engine for ChromiumEngine {
     }
 }
 
-/// Espera el redirect oculus:// (login por CDP) y devuelve la URL.
+/// Waits for the oculus:// redirect (CDP login) and returns the URL.
 pub(crate) fn wait_callback(port: u16, deadline: Instant) -> QdResult<String> {
     let http = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(2))
@@ -411,7 +408,7 @@ pub(crate) fn wait_callback(port: u16, deadline: Instant) -> QdResult<String> {
             let ws_url = p
                 .get("webSocketDebuggerUrl")
                 .and_then(|u| u.as_str())
-                .ok_or_else(|| QdError::protocol("Sin DevTools."))?;
+                .ok_or_else(|| QdError::protocol("No DevTools."))?;
             // ws://127.0.0.1:port/devtools/page/xxx
             let path = ws_url
                 .splitn(4, '/')

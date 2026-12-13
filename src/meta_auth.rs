@@ -1,8 +1,8 @@
-//! Vinculación Meta como usuario normal (flujo SSO nativo).
+//! Meta linking as a normal user (native SSO flow).
 //!
-//! Abre Meta en una ventana desechable de Edge: inicias sesión allí (tu
-//! contraseña solo la ve Meta) y Meta devuelve el token de tu cuenta, que se
-//! guarda cifrado con DPAPI. Con ese token se lee tu biblioteca real.
+//! Opens Meta in a disposable Edge window: you sign in there (your
+//! password is only seen by Meta) and Meta returns your account token, which
+//! is stored encrypted with DPAPI. That token is used to read your real library.
 
 use std::time::Duration;
 
@@ -46,8 +46,8 @@ pub fn log(step: &str, status: &str, code: &str) {
         status,
         code
     );
-    // Primero junto al ejecutable; si no se puede escribir (p. ej.
-    // `C:\Program Files` sin admin), en la carpeta de datos.
+    // First next to the executable; if it cannot be written (e.g.
+    // `C:\Program Files` without admin), in the data folder.
     let mut done = append_line(&exe_log_path(), &line);
     if !done {
         done = append_line(&log_path(), &line);
@@ -79,12 +79,12 @@ pub fn note(step: &str, text: &str) {
 }
 
 fn chrono_now() -> String {
-    // Fecha/hora local sin dependencias: usa SystemTime -> formato simple.
+    // Local date/time without dependencies: uses SystemTime -> simple format.
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    // 2026-01-01 00:00 UTC = 1767225600. Suma +2h (Madrid, octubre) de forma fija.
+    // 2026-01-01 00:00 UTC = 1767225600. Adds a fixed +2h (Madrid, October).
     let local = secs + 2 * 3600;
     let (mut days, rem) = (local / 86400, local % 86400);
     let (mut y, mut m) = (1970i64, 1i64);
@@ -120,7 +120,7 @@ fn chrono_now() -> String {
     )
 }
 
-// --- DPAPI (sin dependencias extra) ---
+// --- DPAPI (no extra dependencies) ---
 
 #[cfg(windows)]
 pub(crate) fn dpapi(data: &[u8], protect: bool) -> QdResult<Vec<u8>> {
@@ -152,14 +152,14 @@ pub(crate) fn dpapi(data: &[u8], protect: bool) -> QdResult<Vec<u8>> {
     Ok(bytes)
 }
 
-/// En Unix no hay DPAPI: si el llavero no está disponible, los tokens se
-/// guardan tal cual y `meta.bin` se protege con permisos 0600.
+/// On Unix there is no DPAPI: if the keyring is not available, tokens are
+/// stored as-is and `meta.bin` is protected with 0600 permissions.
 #[cfg(not(windows))]
 pub(crate) fn dpapi(data: &[u8], _protect: bool) -> QdResult<Vec<u8>> {
     Ok(data.to_vec())
 }
 
-// --- Llavero del sistema (Linux / Secret Service) ---
+// --- System keyring (Linux / Secret Service) ---
 
 #[cfg(target_os = "linux")]
 mod keyring_store {
@@ -169,7 +169,7 @@ mod keyring_store {
     const SERVICE: &str = "quest-downloader";
     #[cfg(not(test))]
     const USER: &str = "meta-account";
-    // Bajo `cargo test` se usa una entrada aparte para no tocar tokens reales.
+    // Under `cargo test` a separate entry is used so real tokens are not touched.
     #[cfg(test)]
     const SERVICE: &str = "quest-downloader-test";
     #[cfg(test)]
@@ -193,7 +193,7 @@ mod keyring_store {
         }
     }
 
-    /// Autodiagnóstico con una entrada aparte (no toca los tokens reales).
+    /// Self-test with a separate entry (does not touch real tokens).
     pub fn probe() -> bool {
         const P_SERVICE: &str = "quest-downloader-probe";
         const P_USER: &str = "self-test";
@@ -208,7 +208,7 @@ mod keyring_store {
     }
 }
 
-/// `0` = desconocido, `1` = vinculado, `2` = sin vincular.
+/// `0` = unknown, `1` = linked, `2` = not linked.
 #[cfg(target_os = "linux")]
 static LINKED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
@@ -234,19 +234,18 @@ pub fn save_tokens(tokens: &serde_json::Value) -> QdResult<()> {
     #[cfg(target_os = "linux")]
     note(
         "keyring",
-        "llavero no disponible: tokens en data/meta.bin (0600)",
+        "keyring unavailable: tokens in data/meta.bin (0600)",
     );
     if let Some(p) = store_path().parent() {
         std::fs::create_dir_all(p)
-            .map_err(|e| QdError::io("No se pudo crear la carpeta de datos", e))?;
+            .map_err(|e| QdError::io("Could not create the data folder", e))?;
     }
-    std::fs::write(store_path(), enc)
-        .map_err(|e| QdError::io("No se pudo guardar la cuenta", e))?;
+    std::fs::write(store_path(), enc).map_err(|e| QdError::io("Could not save the account", e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(store_path(), std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| QdError::io("No se pudo proteger la cuenta", e))?;
+            .map_err(|e| QdError::io("Could not protect the account", e))?;
     }
     #[cfg(target_os = "linux")]
     mark_linked(true);
@@ -266,13 +265,13 @@ pub fn load_tokens() -> QdResult<serde_json::Value> {
     let enc = std::fs::read(store_path()).map_err(|_| QdError::NotLinked)?;
     let raw = dpapi(&enc, false)?;
     let value: serde_json::Value = serde_json::from_slice(&raw)?;
-    // Migración transparente: fichero antiguo -> llavero del sistema.
+    // Transparent migration: old file -> system keyring.
     #[cfg(target_os = "linux")]
     {
         if let Ok(json) = std::str::from_utf8(&raw) {
             if keyring_store::save(json) {
                 std::fs::remove_file(store_path()).ok();
-                note("keyring", "tokens migrados al llavero del sistema");
+                note("keyring", "tokens migrated to the system keyring");
             }
         }
         mark_linked(true);
@@ -309,7 +308,7 @@ pub fn is_linked() -> bool {
     store_path().exists()
 }
 
-/// Estado del llavero para `--probe-keyring` (sin exponer secretos).
+/// Keyring status for `--probe-keyring` (without exposing secrets).
 pub fn keyring_probe() -> String {
     #[cfg(target_os = "linux")]
     {
@@ -335,20 +334,20 @@ pub fn profile_token() -> QdResult<String> {
         .ok_or(QdError::NotLinked)
 }
 
-// --- Peticiones a Meta ---
+// --- Meta requests ---
 
 fn client() -> &'static reqwest::blocking::Client {
-    // Reutiliza el pool TLS/HTTP: crear un cliente por petición multiplicaba
-    // el coste de sync/verificación (decenas de llamadas seguidas).
+    // Reuses the TLS/HTTP pool: creating a client per request multiplied
+    // the cost of sync/verification (dozens of calls in a row).
     static HTTP: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
     HTTP.get_or_init(|| {
         reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(30))
             .user_agent("QD/1.0")
             .build()
-            // Si el backend TLS no inicializa no hay forma de continuar: es
-            // un fallo fatal de arranque, no un error recuperable por llamada.
-            .expect("cliente HTTP de Meta")
+            // If the TLS backend does not initialize there is no way to continue: it is
+            // a fatal startup failure, not a per-call recoverable error.
+            .expect("Meta HTTP client")
     })
 }
 
@@ -361,14 +360,14 @@ pub fn post(url: &str, fields: &[(&str, &str)], step: &str) -> QdResult<serde_js
     let resp = match resp {
         Ok(r) => r,
         Err(e) => {
-            log(step, "red", "-");
+            log(step, "network", "-");
             return Err(QdError::network(
                 format!(
                     "{step}: {}",
                     m(
                         &crate::cur_lang(),
-                        "Meta no respondió",
-                        "Meta did not respond"
+                        "Meta did not respond",
+                        "Meta no respondió"
                     )
                 ),
                 e,
@@ -420,7 +419,7 @@ pub fn query(token: &str, doc: &str, variables: &str, step: &str) -> QdResult<se
     )
 }
 
-// --- Biblioteca real de la cuenta ---
+// --- The account's real library ---
 
 fn nodes(v: &serde_json::Value) -> Vec<serde_json::Value> {
     if let Some(a) = v.as_array() {
@@ -488,7 +487,7 @@ pub struct LibGame {
 }
 
 pub fn fetch_library(token: &str) -> QdResult<(String, String, Vec<LibGame>)> {
-    let resp = query(token, LIBRARY_DOC, "{}", "biblioteca")?;
+    let resp = query(token, LIBRARY_DOC, "{}", "library")?;
     let viewer = resp.get("data").and_then(|d| d.get("viewer"));
     let user = viewer.and_then(|v| v.get("user"));
     let conn = user
@@ -558,7 +557,7 @@ pub fn fetch_library(token: &str) -> QdResult<(String, String, Vec<LibGame>)> {
 
 pub fn item_entitlement(token: &str, user_id: &str, app_id: &str) -> Option<bool> {
     let url = format!("https://graph.oculus.com/{app_id}/verify_entitlement");
-    let step = format!("juego {app_id}");
+    let step = format!("game {app_id}");
     let resp = post(
         &url,
         &[("access_token", token), ("user_id", user_id)],
@@ -572,7 +571,7 @@ pub fn item_entitlement(token: &str, user_id: &str, app_id: &str) -> Option<bool
     }
 }
 
-// --- Plan de descarga (APK + datos + opcionales) ---
+// --- Download plan (APK + data + optional) ---
 
 #[derive(Clone, Debug)]
 pub struct PlanFile {
@@ -604,7 +603,7 @@ fn u64_of(v: Option<&serde_json::Value>) -> u64 {
 }
 
 pub fn plan(token: &str, app_id: &str) -> QdResult<Plan> {
-    let step = format!("juego {app_id}");
+    let step = format!("game {app_id}");
     let vars = serde_json::json!({ "applicationID": app_id }).to_string();
     let node = query(token, "2885322071572384", &vars, &step)?
         .get("data")
@@ -620,7 +619,7 @@ pub fn plan(token: &str, app_id: &str) -> QdResult<Plan> {
         size,
         iap,
     };
-    // ¿Rift? Binarios PC (ZIP completo por canal).
+    // Rift? PC binaries (full ZIP per channel).
     let mut pcbs: Vec<serde_json::Value> = ["primary_binaries", "binaries"]
         .iter()
         .filter_map(|k| node.get(*k))
@@ -637,7 +636,7 @@ pub fn plan(token: &str, app_id: &str) -> QdResult<Plan> {
                 .unwrap_or(0),
         )
     });
-    // Preferencia al canal LIVE.
+    // Prefer the LIVE channel.
     let live = pcbs.iter().find(|b| {
         b.get("binary_release_channels")
             .and_then(|c| c.get("nodes"))
@@ -820,9 +819,9 @@ pub fn plan(token: &str, app_id: &str) -> QdResult<Plan> {
     let mut optional = vec![];
     for a in assets {
         let fname = str_of(a.get("file_name"));
-        // Solo es opcional lo marcado no-requerido (idiomas, DLC de verdad).
-        // Los chunks de parche/activos traen iap_item pero SON requeridos
-        // (p. ej. Asgard's Wrath 2: 89 pakchunks sin ellos el juego va incompleto).
+        // Only things marked not-required are optional (languages, real DLC).
+        // Patch/asset chunks carry iap_item but ARE required
+        // (e.g. Asgard's Wrath 2: 89 pakchunks, without them the game is incomplete).
         let is_opt = a.get("is_required") == Some(&serde_json::Value::Bool(false));
         let has_iap = a.get("iap_item").is_some();
         if is_opt {
@@ -863,7 +862,7 @@ pub fn plan(token: &str, app_id: &str) -> QdResult<Plan> {
 
 pub fn delivery_token(profile: &str) -> QdResult<String> {
     let url = format!("https://graph.oculus.com/authenticate_application?app_id={DELIVERY_APP}");
-    let r = post(&url, &[("access_token", profile)], "descarga")?;
+    let r = post(&url, &[("access_token", profile)], "download")?;
     r.get("access_token")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
@@ -920,7 +919,7 @@ pub fn file_url(file: &PlanFile, token: &str) -> QdResult<String> {
     ))
 }
 
-// --- Ventana de login (Edge desechable + DevTools) ---
+// --- Login window (disposable Edge + DevTools) ---
 
 fn free_port() -> std::io::Result<u16> {
     let s = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -939,25 +938,25 @@ pub(crate) fn edge_path() -> QdResult<String> {
     }
     Err(QdError::unsupported(m(
         &crate::cur_lang(),
-        "Instala Microsoft Edge para vincular la cuenta.",
         "Install Microsoft Edge to link the account.",
+        "Instala Microsoft Edge para vincular la cuenta.",
     )))
 }
 
-/// Navegador de reserva para reintentar el login (Chromium/CDP).
+/// Fallback browser to retry the login (Chromium/CDP).
 #[cfg(not(windows))]
 pub(crate) fn edge_path() -> QdResult<String> {
     crate::browser::chromium_path().ok_or_else(|| {
         QdError::unsupported(m(
             &crate::cur_lang(),
-            "Instala Chrome, Chromium o Edge para vincular la cuenta.",
             "Install Chrome, Chromium or Edge to link the account.",
+            "Instala Chrome, Chromium o Edge para vincular la cuenta.",
         ))
     })
 }
 
 fn sha256_hex(data: &[u8]) -> String {
-    // SHA-256 manual (sin dependencias): solo se usa para el reto SSO.
+    // Hand-rolled SHA-256 (no dependencies): only used for the SSO challenge.
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -1067,7 +1066,7 @@ fn url_decode(s: &str) -> String {
             out.push(b as char);
         }
     }
-    // Nota: %XX multibyte UTF-8 queda como chars sueltos; el token SSO es ASCII.
+    // Note: multibyte UTF-8 %XX stays as loose chars; the SSO token is ASCII.
     out
 }
 
@@ -1075,7 +1074,7 @@ pub fn sign_in() -> QdResult<String> {
     let started = post(
         &format!("{META}/webview_tokens_query"),
         &[("access_token", CLIENT)],
-        "inicio (desafío)",
+        "start (challenge)",
     )?;
     let challenge = started
         .get("native_sso_token")
@@ -1095,7 +1094,7 @@ pub fn sign_in() -> QdResult<String> {
     let port = free_port()?;
     let profile = crate::websess::web_profile();
     std::fs::create_dir_all(&profile).ok();
-    // Login en el navegador predeterminado (Chromium, Firefox o Edge).
+    // Login in the default browser (Chromium, Firefox or Edge).
     let (mut child, callback) = crate::browser::login(&confirm, port, &profile)?;
     let _ = child.kill();
     std::thread::sleep(Duration::from_secs(1));
@@ -1115,7 +1114,7 @@ pub fn sign_in() -> QdResult<String> {
             ("blob", &blob),
             ("request_token", challenge),
         ],
-        "descifrado",
+        "decrypt",
     )?
     .get("access_token")
     .and_then(|v| v.as_str())
@@ -1129,7 +1128,7 @@ pub fn sign_in() -> QdResult<String> {
             ("doc_id", PROFILE_DOC),
             ("variables", &vars),
         ],
-        "token de perfil",
+        "profile token",
     )?;
     let profile_token = result
         .get("data")
@@ -1140,7 +1139,7 @@ pub fn sign_in() -> QdResult<String> {
         .and_then(|v| v.as_str())
         .ok_or(QdError::NoProfileToken)?;
     save_tokens(&serde_json::json!({ "profile": profile_token }))?;
-    // La biblioteca puede dar 500 en algunas cuentas; no bloquea el vinculado.
+    // The library may return 500 on some accounts; it does not block linking.
     let alias = fetch_library(profile_token)
         .map(|(a, _, _)| a)
         .unwrap_or_default();
@@ -1151,26 +1150,26 @@ pub fn sign_in() -> QdResult<String> {
 mod tests {
     use super::*;
 
-    /// Verifica el camino activo (llavero si está disponible, si no fichero)
-    /// usando una entrada de prueba, sin tocar tokens reales.
+    /// Verifies the active path (keyring if available, otherwise file)
+    /// using a test entry, without touching real tokens.
     ///
     /// `cargo test keyring_roundtrip -- --ignored --test-threads=1`
     #[test]
-    #[ignore = "necesita una sesión con Secret Service (o prueba la reserva sin D-Bus)"]
+    #[ignore = "requires a session with Secret Service (or tests the fallback without D-Bus)"]
     fn keyring_roundtrip() {
         let value = serde_json::json!({"profile": "qd-probe-token", "probe": true});
-        save_tokens(&value).expect("guardar tokens");
+        save_tokens(&value).expect("save tokens");
         let used_keyring = !store_path().exists();
         if used_keyring {
             assert!(
                 keyring_store::load().is_some(),
-                "el llavero debe contener la entrada"
+                "the keyring must contain the entry"
             );
         } else {
-            assert!(store_path().exists(), "la reserva debe crear meta.bin");
+            assert!(store_path().exists(), "the fallback must create meta.bin");
         }
 
-        let loaded = load_tokens().expect("cargar tokens");
+        let loaded = load_tokens().expect("load tokens");
         assert_eq!(loaded["profile"], "qd-probe-token");
         assert!(is_linked());
 
@@ -1179,7 +1178,7 @@ mod tests {
         assert!(!store_path().exists());
         assert!(
             keyring_store::load().is_none(),
-            "forget debe borrar la entrada del llavero"
+            "forget must delete the keyring entry"
         );
     }
 }

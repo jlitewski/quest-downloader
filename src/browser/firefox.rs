@@ -1,4 +1,4 @@
-//! Firefox: lanzamiento y sesión WebDriver BiDi.
+//! Firefox: launch and WebDriver BiDi session.
 
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -8,7 +8,7 @@ use super::ws::Ws;
 use crate::error::{QdError, QdResult};
 use serde_json::Value;
 
-/// Lanza Firefox con BiDi. `headless` para capturas sin ventana.
+/// Launches Firefox with BiDi. `headless` for windowless captures.
 pub(crate) fn launch_firefox_url(
     exe: &str,
     port: u16,
@@ -34,7 +34,7 @@ pub(crate) fn launch_firefox(
     port: u16,
     profile: &std::path::Path,
 ) -> std::io::Result<Child> {
-    // Sin URL: la navegación la ordena BiDi (una sola ventana).
+    // No URL: navigation is driven by BiDi (a single window).
     launch_firefox_url(exe, port, profile, "about:blank", false)
 }
 
@@ -68,7 +68,7 @@ fn bidi_cmd(
                     .unwrap_or("BiDi error"),
             ));
         }
-        // eventos que lleguen antes de tiempo se ignoran aquí
+        // events that arrive early are ignored here
     }
 }
 
@@ -76,7 +76,7 @@ fn bidi_ok(r: &Value) -> bool {
     r.get("result").is_some() || r.get("type").and_then(|t| t.as_str()) == Some("success")
 }
 
-/// Espera el redirect oculus:// vía WebDriver BiDi (Firefox).
+/// Waits for the oculus:// redirect via WebDriver BiDi (Firefox).
 pub(crate) fn bidi_wait(port: u16, deadline: Instant, url: &str) -> QdResult<String> {
     let mut ws = loop {
         if Instant::now() > deadline {
@@ -100,7 +100,7 @@ pub(crate) fn bidi_wait(port: u16, deadline: Instant, url: &str) -> QdResult<Str
         deadline,
     )?;
     if !bidi_ok(&r) {
-        return Err(QdError::protocol("BiDi: sesión no creada."));
+        return Err(QdError::protocol("BiDi: session not created."));
     }
     let r = bidi_cmd(
         &mut ws,
@@ -110,10 +110,10 @@ pub(crate) fn bidi_wait(port: u16, deadline: Instant, url: &str) -> QdResult<Str
         deadline,
     )?;
     if !bidi_ok(&r) {
-        return Err(QdError::protocol("BiDi: suscripción rechazada."));
+        return Err(QdError::protocol("BiDi: subscription rejected."));
     }
-    // Firefox ya abrió una ventana con about:blank: reutilizarla evita que
-    // aparezcan dos ventanas. Solo se crea otra si no hay ninguna.
+    // Firefox already opened a window with about:blank: reusing it avoids
+    // two windows appearing. Another is only created if there is none.
     let mut ctx = bidi_cmd(&mut ws, 3, "browsingContext.getTree", r#"{}"#, deadline)
         .ok()
         .and_then(|r| {
@@ -139,12 +139,12 @@ pub(crate) fn bidi_wait(port: u16, deadline: Instant, url: &str) -> QdResult<Str
             .to_string();
     }
     if ctx.is_empty() {
-        return Err(QdError::protocol("BiDi: sin ventana."));
+        return Err(QdError::protocol("BiDi: no window."));
     }
     let nav = serde_json::json!({ "context": ctx, "url": url }).to_string();
     let r = bidi_cmd(&mut ws, id, "browsingContext.navigate", &nav, deadline)?;
     if !bidi_ok(&r) {
-        return Err(QdError::protocol("BiDi: navegación rechazada."));
+        return Err(QdError::protocol("BiDi: navigation rejected."));
     }
     loop {
         if Instant::now() > deadline {
@@ -170,8 +170,8 @@ pub(crate) fn bidi_wait(port: u16, deadline: Instant, url: &str) -> QdResult<Str
         ];
         for url in urls.drain(..) {
             if url.starts_with("oculus://") || url.starts_with("oculus-client://") {
-                // Cierre ordenado: Firefox vuelca cookies al perfil, así la
-                // importación de pedidos puede reutilizar la sesión.
+                // Orderly close: Firefox flushes cookies to the profile, so
+                // order import can reuse the session.
                 let _ = bidi_cmd(
                     &mut ws,
                     999,
@@ -185,8 +185,8 @@ pub(crate) fn bidi_wait(port: u16, deadline: Instant, url: &str) -> QdResult<Str
     }
 }
 
-/// Sesión WebDriver BiDi reutilizable (Firefox). La usan el login y la
-/// importación de pedidos.
+/// Reusable WebDriver BiDi session (Firefox). Used by login and
+/// order import.
 pub(crate) struct Bidi {
     ws: Ws,
     context: String,
@@ -218,7 +218,7 @@ impl Bidi {
             deadline,
         )?;
         if !bidi_ok(&r) {
-            return Err(QdError::protocol("BiDi: sesión no creada."));
+            return Err(QdError::protocol("BiDi: session not created."));
         }
         let mut bidi = Self {
             ws,
@@ -230,7 +230,7 @@ impl Bidi {
         Ok(bidi)
     }
 
-    /// Reutiliza la ventana que Firefox abrió al arrancar.
+    /// Reuses the window Firefox opened at startup.
     fn find_context(&mut self, deadline: Instant) -> QdResult<String> {
         let id = self.take_id();
         let mut ctx = bidi_cmd(
@@ -263,7 +263,7 @@ impl Bidi {
                 .to_string();
         }
         if ctx.is_empty() {
-            Err(QdError::protocol("BiDi: sin ventana."))
+            Err(QdError::protocol("BiDi: no window."))
         } else {
             Ok(ctx)
         }
@@ -292,11 +292,11 @@ impl Bidi {
         if bidi_ok(&r) {
             Ok(())
         } else {
-            Err(QdError::protocol("BiDi: navegación rechazada."))
+            Err(QdError::protocol("BiDi: navigation rejected."))
         }
     }
 
-    /// Evalúa JavaScript en la página y devuelve el valor serializable.
+    /// Evaluates JavaScript in the page and returns the serializable value.
     pub(crate) fn eval(&mut self, expression: &str) -> QdResult<Value> {
         let id = self.take_id();
         let params = serde_json::json!({
@@ -309,8 +309,8 @@ impl Bidi {
         let r = bidi_cmd(&mut self.ws, id, "script.evaluate", &params, self.deadline)?;
         let result = r.pointer("/result/result").cloned().unwrap_or(Value::Null);
         if result.get("type").and_then(|t| t.as_str()) == Some("exception") {
-            // Un error JS (p.ej. `document.body` aún no existe) no invalida la
-            // sesión: se trata como valor vacío.
+            // A JS error (e.g. `document.body` doesn't exist yet) does not
+            // invalidate the session: it is treated as an empty value.
             return Ok(Value::Null);
         }
         Ok(result.get("value").cloned().unwrap_or(Value::Null))
@@ -327,8 +327,8 @@ impl Engine for Bidi {
     }
 
     fn close(&mut self) {
-        // Cierre ordenado (flush de cookies/perfil). Best-effort y con
-        // deadline corto: muchos navegadores cierran el socket sin responder.
+        // Orderly close (cookie/profile flush). Best-effort and with a
+        // short deadline: many browsers close the socket without responding.
         let id = self.take_id();
         let _ = bidi_cmd(
             &mut self.ws,

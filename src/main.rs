@@ -1,4 +1,4 @@
-//! QD (Quest Downloader) — gestor de juegos de Meta Quest (Rust + egui).
+//! QD (Quest Downloader) — Meta Quest game manager (Rust + egui).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -19,7 +19,7 @@ mod store;
 mod ui;
 mod websess;
 
-// Rutas que usan los módulos existentes (`crate::tr`, `crate::cur_lang`, ...).
+// Paths used by the existing modules (`crate::tr`, `crate::cur_lang`, ...).
 pub(crate) use lang::{cur_lang, tr};
 pub(crate) use model::mb;
 

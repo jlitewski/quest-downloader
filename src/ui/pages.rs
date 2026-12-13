@@ -1,4 +1,4 @@
-//! Páginas: biblioteca, tienda y descargas.
+//! Pages: library, store and downloads.
 
 use super::{card_hit_rects, cover_uv};
 use crate::app::App;
@@ -23,25 +23,25 @@ impl App {
             ui.label("🔍");
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
-                    .hint_text(tr(&lang, "Buscar en la biblioteca…"))
+                    .hint_text(tr(&lang, "Search library…"))
                     .desired_width(220.0),
             );
-            if ui.button(tr(&lang, "Actualizar Biblioteca")).clicked() {
+            if ui.button(tr(&lang, "Refresh library")).clicked() {
                 self.do_sync();
             }
-            if ui.button(tr(&lang, "Eliminar ficha")).clicked() {
+            if ui.button(tr(&lang, "Delete card")).clicked() {
                 self.confirm_del = true;
             }
-            if ui.button(tr(&lang, "Eliminar biblioteca")).clicked() {
+            if ui.button(tr(&lang, "Clear library")).clicked() {
                 self.confirm_del_all = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let n = self.lib_owned;
                 ui.label(format!(
                     "{n} {} {} {}",
-                    tr(&lang, "de"),
+                    tr(&lang, "of"),
                     self.lib_total,
-                    tr(&lang, "vinculados")
+                    tr(&lang, "linked")
                 ));
             });
         });
@@ -54,7 +54,7 @@ impl App {
             .collect();
         libs.sort_by_key(|a| a.name.to_lowercase());
         self.hits.clear();
-        // Columnas dinámicas (2-5): a tamaño completo entran 5
+        // Dynamic columns (2-5): at full size 5 fit
         let ncols = ((ui.available_width() / 160.0).round() as usize).clamp(2, 5);
         self.ncols = ncols;
         let cw = ((ui.available_width() - 48.0) / ncols as f32)
@@ -84,8 +84,8 @@ impl App {
                             let fr = frame.show(ui, |ui| {
                                 ui.set_min_size(egui::vec2(cw, cw));
                                 ui.set_max_size(egui::vec2(cw, cw));
-                                // Portada 240x240 a sangre (recorte central, sin deformar).
-                                // La ficha es la imagen: título, estado e iconos van superpuestos.
+                                // Full-bleed 240x240 cover (center crop, no distortion).
+                                // The card is the image: title, status and icons are overlaid.
                                 let r = if let Some(c) = self.covers.get(&g.id) {
                                     ui.add(
                                         egui::Image::new(&c.tex)
@@ -115,21 +115,21 @@ impl App {
                                 };
                                 let (st, st_col) = if g.owned {
                                     (
-                                        tr(&lang, "Vinculado"),
+                                        tr(&lang, "Linked"),
                                         egui::Color32::from_rgb(0x7f, 0xd6, 0x7f),
                                     )
                                 } else if g.verified_at > 0 {
                                     (
-                                        tr(&lang, "No vinculado"),
+                                        tr(&lang, "Not linked"),
                                         egui::Color32::from_rgb(0xc9, 0x6a, 0x5a),
                                     )
                                 } else {
-                                    (tr(&lang, "Sin comprobar"), egui::Color32::GRAY)
+                                    (tr(&lang, "Unchecked"), egui::Color32::GRAY)
                                 };
                                 let st_txt = format!(
                                     "{st}{}{}",
                                     if apk_done {
-                                        format!(" · {}", tr(&lang, "Descargado"))
+                                        format!(" · {}", tr(&lang, "Downloaded"))
                                     } else {
                                         String::new()
                                     },
@@ -139,7 +139,7 @@ impl App {
                                         format!(" · {}", g.size)
                                     },
                                 );
-                                // Etiqueta PCVR arriba a la derecha.
+                                // PCVR label at the top right.
                                 if g.info
                                     .get("platform")
                                     .and_then(|v| v.as_str())
@@ -169,7 +169,7 @@ impl App {
                                         egui::Color32::WHITE,
                                     );
                                 }
-                                // Barra inferior sobre la imagen: título + estado | iconos
+                                // Bottom bar over the image: title + status | icons
                                 let bar_h = 52.0;
                                 let bar = egui::Rect::from_min_size(
                                     egui::pos2(r.min.x, r.max.y - bar_h),
@@ -210,7 +210,7 @@ impl App {
                                         .selectable(false),
                                     );
                                 });
-                                // Iconos: solo dibujo (el clic se resuelve a mano en update)
+                                // Icons: drawing only (the click is resolved by hand in update)
                                 let uv_full = egui::Rect::from_min_max(
                                     egui::pos2(0.0, 0.0),
                                     egui::pos2(1.0, 1.0),
@@ -233,7 +233,7 @@ impl App {
                                         );
                                     }
                                 }
-                                // Progreso: línea fina al pie de la ficha
+                                // Progress: thin line at the bottom of the card
                                 if let Some(f) = frac {
                                     let pw = r.width() * f.clamp(0.0, 1.0);
                                     ui.painter().rect_filled(
@@ -280,10 +280,10 @@ impl App {
         ui.horizontal(|ui| {
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .hint_text(tr(&lang, "Busca juegos de la Meta Quest Store…"))
+                    .hint_text(tr(&lang, "Search Meta Quest Store games…"))
                     .desired_width(400.0),
             );
-            if ui.button(tr(&lang, "Buscar")).clicked()
+            if ui.button(tr(&lang, "Search")).clicked()
                 || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
             {
                 self.do_search();
@@ -293,7 +293,7 @@ impl App {
             }
         });
         let results = std::mem::take(&mut self.results);
-        let mut action: Option<(usize, bool)> = None; // (idx, descargar?)
+        let mut action: Option<(usize, bool)> = None; // (idx, download?)
         let owned: std::collections::HashSet<&str> = self
             .library
             .iter()
@@ -317,7 +317,7 @@ impl App {
                         });
                         if app.owned || owned.contains(app.id.as_str()) {
                             ui.label(
-                                egui::RichText::new(tr(&lang, "Comprado"))
+                                egui::RichText::new(tr(&lang, "Purchased"))
                                     .small()
                                     .color(egui::Color32::from_rgb(120, 220, 120))
                                     .strong(),
@@ -333,25 +333,25 @@ impl App {
                         }
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(tr(&lang, "Abrir en la Store")).clicked() {
+                        if ui.button(tr(&lang, "Open in Store")).clicked() {
                             open_url(&app.store_url);
                         }
                         let is_owned = app.owned || owned.contains(app.id.as_str());
                         if ui
-                            .add_enabled(is_owned, egui::Button::new(tr(&lang, "Descargar")))
+                            .add_enabled(is_owned, egui::Button::new(tr(&lang, "Download")))
                             .on_disabled_hover_text(tr(
                                 &lang,
-                                "Añádelo a tu cuenta de Meta (Abrir en la Store) para poder descargar.",
+                                "Add it to your Meta account (Open in Store) to download it.",
                             ))
                             .clicked()
                         {
                             action = Some((i, true));
                         }
                         if ui
-                            .button(tr(&lang, "Añadir a Biblioteca"))
+                            .button(tr(&lang, "Add to library"))
                             .on_hover_text(tr(
                                 &lang,
-                                "Solo se guarda en QD. Para descargar, el juego debe estar en tu cuenta de Meta.",
+                                "Only saved in QD. To download, the game must be in your Meta account.",
                             ))
                             .clicked()
                         {
@@ -397,7 +397,7 @@ impl App {
     pub(crate) fn ui_downloads(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang.clone();
         ui.horizontal(|ui| {
-            if ui.button(tr(&lang, "Abrir carpeta")).clicked() {
+            if ui.button(tr(&lang, "Open folder")).clicked() {
                 std::fs::create_dir_all(store::download_dir()).ok();
                 open_folder(&store::download_dir());
             }
@@ -438,17 +438,17 @@ impl App {
                         );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(tr(&lang, "Cancelar")).clicked() {
+                        if ui.button(tr(&lang, "Cancel")).clicked() {
                             self.dm.cancel(&j.id);
                         }
                         match j.status {
                             JobStatus::Downloading | JobStatus::Queued => {
-                                if ui.button(tr(&lang, "Pausar")).clicked() {
+                                if ui.button(tr(&lang, "Pause")).clicked() {
                                     self.dm.pause(&j.id);
                                 }
                             }
                             JobStatus::Paused | JobStatus::Error
-                                if ui.button(tr(&lang, "Reanudar")).clicked() =>
+                                if ui.button(tr(&lang, "Resume")).clicked() =>
                             {
                                 self.dl_reported.remove(&j.id);
                                 DownloadManager::resume_with(&self.dm, &j.id);
@@ -460,7 +460,7 @@ impl App {
                 ui.separator();
             }
             if snap.is_empty() {
-                ui.label(tr(&lang, "Sin descargas. Descarga desde una ficha."));
+                ui.label(tr(&lang, "No downloads yet. Download from a game card."));
             }
         });
     }

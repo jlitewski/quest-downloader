@@ -1,4 +1,4 @@
-//! Gestor de descargas con hilos: progreso, pausa, reanudación y cancelado.
+//! Threaded download manager: progress, pause, resume and cancel.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,12 +27,12 @@ impl JobStatus {
         crate::tr(
             lang,
             match self {
-                JobStatus::Queued => "en cola",
-                JobStatus::Downloading => "descargando",
-                JobStatus::Paused => "pausada",
-                JobStatus::Done => "hecha",
+                JobStatus::Queued => "queued",
+                JobStatus::Downloading => "downloading",
+                JobStatus::Paused => "paused",
+                JobStatus::Done => "done",
                 JobStatus::Error => "error",
-                JobStatus::Cancelled => "cancelada",
+                JobStatus::Cancelled => "cancelled",
             },
         )
     }
@@ -77,9 +77,9 @@ impl DownloadManager {
                 .timeout(None)
                 .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                 .build()
-                // Fallo fatal del backend TLS al arrancar; sin cliente no hay
-                // descargas posibles y el resto de la app tampoco funcionaría.
-                .expect("cliente HTTP de descargas"),
+                // Fatal TLS backend failure at startup; without a client there are no
+                // possible downloads and the rest of the app wouldn't work either.
+                .expect("downloads HTTP client"),
             next: Mutex::new(0),
         }
     }
@@ -116,7 +116,7 @@ impl DownloadManager {
         }
     }
 
-    /// Relanza el worker de un trabajo pausado/con error (reanuda por Range).
+    /// Restarts the worker of a paused/failed job (resumes via Range).
     pub fn resume_with(this: &Arc<Self>, id: &str) {
         let job = lock(&this.jobs).get(id).cloned();
         if let Some(j) = job {
@@ -169,14 +169,14 @@ impl DownloadManager {
         }
         *lock(&job.status) = JobStatus::Downloading;
         crate::meta_auth::note(
-            "descarga",
-            &format!("inicio {} → {}", job.name, job.dest.display()),
+            "download",
+            &format!("start {} → {}", job.name, job.dest.display()),
         );
         match Self::fetch(&mgr.client, &job) {
             Ok(()) => {
                 *lock(&job.status) = JobStatus::Done;
                 let n = *lock(&job.done);
-                crate::meta_auth::note("descarga", &format!("ok {} ({n} bytes)", job.name));
+                crate::meta_auth::note("download", &format!("ok {} ({n} bytes)", job.name));
             }
             Err(FetchFail::Paused) => {
                 if job.cancelled.load(Ordering::SeqCst) {
@@ -189,13 +189,13 @@ impl DownloadManager {
                 *lock(&job.status) = JobStatus::Cancelled;
             }
             Err(FetchFail::Error(e)) => {
-                // Un error de reqwest incluye la URL completa (con
-                // access_token): se redacta antes de log/UI.
+                // A reqwest error includes the full URL (with
+                // access_token): it is redacted before log/UI.
                 let e = scrub(&e);
                 *lock(&job.error) = e.clone();
                 *lock(&job.status) = JobStatus::Error;
                 crate::meta_auth::note(
-                    "descarga",
+                    "download",
                     &format!(
                         "error {}: {}",
                         job.name,
@@ -279,7 +279,7 @@ enum FetchFail {
     Error(String),
 }
 
-/// Oculta el valor de `access_token` en mensajes de error (URLs de reqwest).
+/// Hides the value of `access_token` in error messages (reqwest URLs).
 fn scrub(msg: &str) -> String {
     const KEY: &str = "access_token=";
     let mut out = String::with_capacity(msg.len());
@@ -303,7 +303,7 @@ mod tests {
     fn scrub_hides_access_token() {
         let s = "error sending request for url (https://cdn.example?id=1&access_token=SECRET&x=2)";
         let out = scrub(s);
-        assert!(!out.contains("SECRET"), "token filtrado: {out}");
+        assert!(!out.contains("SECRET"), "token leaked: {out}");
         assert!(out.contains("access_token=***"), "{out}");
         assert!(out.contains("x=2"), "{out}");
     }

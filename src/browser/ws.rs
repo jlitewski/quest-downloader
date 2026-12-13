@@ -1,4 +1,4 @@
-//! Cliente WebSocket mínimo (solo texto) para DevTools/CDP y WebDriver BiDi.
+//! Minimal (text-only) WebSocket client for DevTools/CDP and WebDriver BiDi.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -6,8 +6,8 @@ use std::net::TcpStream;
 use crate::error::{QdError, QdResult};
 use crate::lang::m;
 
-/// Clasifica un error de E/S de socket: los timeouts no deben abortar una
-/// espera de login, pero conservan su tipo para poder distinguirlos.
+/// Classifies a socket I/O error: timeouts must not abort a login
+/// wait, but they keep their kind so they can be told apart.
 fn io_error(source: std::io::Error) -> QdError {
     if matches!(
         source.kind(),
@@ -45,8 +45,8 @@ impl Ws {
             if n == 0 {
                 return Err(QdError::protocol(m(
                     &crate::cur_lang(),
-                    "Las DevTools de Edge no respondieron.",
                     "Edge DevTools did not respond.",
+                    "Las DevTools de Edge no respondieron.",
                 )));
             }
             got += n;
@@ -58,8 +58,8 @@ impl Ws {
         if !head.lines().next().unwrap_or("").contains(" 101 ") {
             return Err(QdError::protocol(m(
                 &crate::cur_lang(),
-                "Las DevTools de Edge rechazaron la conexión.",
                 "Edge DevTools rejected the connection.",
+                "Las DevTools de Edge rechazaron la conexión.",
             )));
         }
         Ok(Self { stream })
@@ -68,7 +68,7 @@ impl Ws {
     pub(crate) fn send_text(&mut self, text: &str) -> QdResult<()> {
         let data = text.as_bytes();
         let mut frame = vec![0x81u8];
-        // Máscara obligatoria del cliente.
+        // Client mask is mandatory.
         let mask = [
             (data.len() as u8).wrapping_mul(31).wrapping_add(17),
             0x5A,
@@ -118,8 +118,8 @@ impl Ws {
         String::from_utf8(out).map_err(|_| {
             QdError::protocol(m(
                 &crate::cur_lang(),
-                "Respuesta inválida.",
                 "Invalid response.",
+                "Respuesta inválida.",
             ))
         })
     }

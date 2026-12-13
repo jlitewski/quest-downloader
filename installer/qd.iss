@@ -1,5 +1,5 @@
-; Instalador de Quest Downloader (QD) — Inno Setup 6.
-; Ruta por defecto: C:\QD
+; Quest Downloader (QD) installer — Inno Setup 6.
+; Default path: C:\QD
 
 #define MyAppName "Quest Downloader"
 #define MyAppExe "QD.exe"
@@ -33,7 +33,7 @@ Source: "..\target\release\{#MyAppExe}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Quest Downloader"; Filename: "{app}\{#MyAppExe}"
-Name: "{group}\Desinstalar Quest Downloader"; Filename: "{uninstallexe}"
+Name: "{group}\Uninstall Quest Downloader"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Quest Downloader"; Filename: "{app}\{#MyAppExe}"; Tasks: desktopicon
 
 [Run]
