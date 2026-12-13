@@ -325,10 +325,23 @@ fn launch_firefox(
         .spawn()
 }
 
-fn bidi_cmd(ws: &mut Ws, id: u32, method: &str, params: &str) -> Result<serde_json::Value, String> {
+fn bidi_cmd(
+    ws: &mut Ws,
+    id: u32,
+    method: &str,
+    params: &str,
+    deadline: Instant,
+) -> Result<serde_json::Value, String> {
     ws.send_text(&format!(r#"{{"id":{id},"method":"{method}","params":{params}}}"#))?;
     loop {
-        let text = ws.recv_text()?;
+        if Instant::now() > deadline {
+            return Err("BiDi: sin respuesta.".into());
+        }
+        let text = match ws.recv_text() {
+            Ok(t) => t,
+            Err(e) if is_bidi_timeout(&e) => continue,
+            Err(e) => return Err(e),
+        };
         let v: serde_json::Value =
             serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
         if v.get("id").and_then(|x| x.as_u64()) == Some(id as u64) {
@@ -349,6 +362,16 @@ fn bidi_ok(r: &serde_json::Value) -> bool {
     r.get("result").is_some() || r.get("type").and_then(|t| t.as_str()) == Some("success")
 }
 
+/// Un timeout de lectura del socket no es un fallo del login: en Linux llega
+/// como `EAGAIN` ("Resource temporarily unavailable"), no como "timed out".
+fn is_bidi_timeout(e: &str) -> bool {
+    e.contains("timed out")
+        || e.contains("WouldBlock")
+        || e.contains("Resource temporarily unavailable")
+        || e.contains("os error 11")
+        || e.contains("os error 10060")
+}
+
 /// Espera el redirect oculus:// vía WebDriver BiDi (Firefox).
 fn bidi_wait(port: u16, deadline: Instant, url: &str) -> Result<String, String> {
     let mut ws = loop {
@@ -365,7 +388,7 @@ fn bidi_wait(port: u16, deadline: Instant, url: &str) -> Result<String, String> 
             Err(_) => std::thread::sleep(Duration::from_millis(500)),
         }
     };
-    let r = bidi_cmd(&mut ws, 1, "session.new", r#"{"capabilities":{}}"#)?;
+    let r = bidi_cmd(&mut ws, 1, "session.new", r#"{"capabilities":{}}"#, deadline)?;
     if !bidi_ok(&r) {
         return Err("BiDi: sesión no creada.".into());
     }
@@ -374,22 +397,42 @@ fn bidi_wait(port: u16, deadline: Instant, url: &str) -> Result<String, String> 
         2,
         "session.subscribe",
         r#"{"events":["network.beforeRequestSent","browsingContext.navigationStarted"]}"#,
+        deadline,
     )?;
     if !bidi_ok(&r) {
         return Err("BiDi: suscripción rechazada.".into());
     }
-    let r = bidi_cmd(&mut ws, 3, "browsingContext.create", r#"{"type":"window"}"#)?;
-    let ctx = r
-        .get("result")
-        .and_then(|x| x.get("context"))
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .to_string();
+    // Firefox ya abrió una ventana con about:blank: reutilizarla evita que
+    // aparezcan dos ventanas. Solo se crea otra si no hay ninguna.
+    let mut ctx = bidi_cmd(&mut ws, 3, "browsingContext.getTree", r#"{}"#, deadline)
+        .ok()
+        .and_then(|r| {
+            r.pointer("/result/contexts/0/context")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_default();
+    let mut id = 4;
+    if ctx.is_empty() {
+        let r = bidi_cmd(
+            &mut ws,
+            id,
+            "browsingContext.create",
+            r#"{"type":"window"}"#,
+            deadline,
+        )?;
+        id += 1;
+        ctx = r
+            .pointer("/result/context")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+    }
     if ctx.is_empty() {
         return Err("BiDi: sin ventana.".into());
     }
     let nav = serde_json::json!({ "context": ctx, "url": url }).to_string();
-    let r = bidi_cmd(&mut ws, 4, "browsingContext.navigate", &nav)?;
+    let r = bidi_cmd(&mut ws, id, "browsingContext.navigate", &nav, deadline)?;
     if !bidi_ok(&r) {
         return Err("BiDi: navegación rechazada.".into());
     }
@@ -399,13 +442,7 @@ fn bidi_wait(port: u16, deadline: Instant, url: &str) -> Result<String, String> 
         }
         let text = match ws.recv_text() {
             Ok(t) => t,
-            Err(e)
-                if e.contains("timed out")
-                    || e.contains("os error 10060")
-                    || e.contains("WouldBlock") =>
-            {
-                continue
-            }
+            Err(e) if is_bidi_timeout(&e) => continue,
             Err(e) => return Err(e),
         };
         let ev: serde_json::Value =
@@ -515,5 +552,48 @@ pub fn login(
             crate::meta_auth::note("sso", "navegador: otro/Edge");
             edge_login(confirm, port, profile, deadline)
         }
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    /// Verifica que BiDi espera eventos en vez de abortar por un timeout de
+    /// socket (EAGAIN) y que reutiliza la ventana inicial de Firefox.
+    ///
+    /// `cargo test firefox_bidi_waits -- --ignored --test-threads=1`
+    #[test]
+    #[ignore = "abre una ventana real de Firefox durante ~10 s"]
+    fn firefox_bidi_waits() {
+        let Some(exe) = which("firefox") else {
+            eprintln!("firefox no instalado; test omitido");
+            return;
+        };
+        let profile = std::env::temp_dir().join(format!("qd-ff-test-{}", std::process::id()));
+        std::fs::create_dir_all(&profile).expect("crear perfil");
+        let port = {
+            let l = TcpListener::bind("127.0.0.1:0").expect("puerto libre");
+            l.local_addr().expect("addr").port()
+        };
+        let mut child = launch_firefox(&exe, port, &profile).expect("lanzar Firefox");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let started = Instant::now();
+        let result = bidi_wait(port, deadline, "data:text/html,<title>QD test</title>ok");
+        let elapsed = started.elapsed();
+        let _ = child.kill();
+        let _ = child.wait();
+        std::fs::remove_dir_all(&profile).ok();
+
+        assert!(
+            elapsed >= Duration::from_secs(8),
+            "BiDi abortó demasiado pronto ({elapsed:?}): {result:?}"
+        );
+        assert!(
+            matches!(&result, Err(e) if e.contains("tiempo agotado")),
+            "resultado inesperado: {result:?}"
+        );
     }
 }

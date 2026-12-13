@@ -133,6 +133,7 @@ pub(crate) fn tr(lang: &str, es: &str) -> String {
         "Importar pedidos" => "Import orders",
         "Importando pedidos…" => "Importing orders…",
         "Vinculando… completa el navegador" => "Linking… finish in the browser",
+        "Vinculando…" => "Linking…",
         "Sincronizando biblioteca…" => "Syncing library…",
         "Importando pedidos… sigue en la ventana" => "Importing orders… stay in the window",
         "Error 500, pulsa aquí para bypass" => "Error 500, click here to bypass",

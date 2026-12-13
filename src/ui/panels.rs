@@ -77,8 +77,18 @@ impl App {
                         if ui.button(tr(lang, "Desvincular cuenta Meta")).clicked() {
                             self.do_unlink();
                         }
-                    } else if ui.button(tr(lang, "Vincular cuenta Meta")).clicked() {
-                        self.do_link();
+                    } else {
+                        let label = if self.linking {
+                            tr(lang, "Vinculando…")
+                        } else {
+                            tr(lang, "Vincular cuenta Meta")
+                        };
+                        if ui
+                            .add_enabled(!self.linking, egui::Button::new(label))
+                            .clicked()
+                        {
+                            self.do_link();
+                        }
                     }
                     let _srv = crate::server::status();
                     // Botón Servidor visor oculto temporalmente (se reactiva más adelante).

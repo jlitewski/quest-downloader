@@ -206,6 +206,9 @@ impl App {
     }
 
     pub(crate) fn do_link(&mut self) {
+        if self.linking {
+            return;
+        }
         if meta_auth::is_linked() {
             self.do_unlink();
             return;
