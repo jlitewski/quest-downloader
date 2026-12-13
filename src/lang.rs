@@ -66,8 +66,7 @@ pub(crate) fn tr(lang: &str, es: &str) -> String {
     if lang != "en" {
         return es.to_string();
     }
-    match es {
-        "Archivo" => "File",
+    match es {        "Archivo" => "File",
         "Actualizar biblioteca  F5" => "Refresh library  F5",
         "Salir  Alt+F4" => "Exit  Alt+F4",
         "Ver" => "View",
@@ -217,6 +216,15 @@ pub(crate) fn tr(lang: &str, es: &str) -> String {
         _ => es,
     }
     .to_string()
+}
+
+/// Elige entre la variante española e inglesa de un mensaje interno.
+pub(crate) fn m(lang: &str, es: &str, en: &str) -> String {
+    if lang == "en" {
+        en.into()
+    } else {
+        es.into()
+    }
 }
 
 pub(crate) fn lang_detect(name: &str) -> Option<String> {

@@ -446,7 +446,7 @@ pub(crate) fn handle() -> bool {
         }
         if ws_url.is_empty() {
             println!("PROBE orders sin pestaña");
-        } else if let Ok(mut ws) = crate::meta_auth::Ws::connect("127.0.0.1", port, &ws_url) {
+        } else if let Ok(mut ws) = crate::browser::Ws::connect("127.0.0.1", port, &ws_url) {
             ws.stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(1)))
                 .ok();
@@ -578,7 +578,7 @@ pub(crate) fn handle() -> bool {
         let outdir = std::env::temp_dir().join(format!("qd-orders-{}", std::process::id()));
         std::fs::create_dir_all(&outdir).ok();
         println!("PROBE guardando en {}", outdir.display());
-        if let Ok(mut ws) = crate::meta_auth::Ws::connect("127.0.0.1", port, &ws_url) {
+        if let Ok(mut ws) = crate::browser::Ws::connect("127.0.0.1", port, &ws_url) {
             ws.stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(1)))
                 .ok();
