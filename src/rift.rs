@@ -7,6 +7,8 @@
 use std::io::{Cursor, Read, Write};
 use std::time::Duration;
 
+use crate::error::{QdError, QdResult};
+
 fn u64f(v: Option<&serde_json::Value>) -> u64 {
     v.and_then(|x| {
         x.as_u64()
@@ -21,62 +23,70 @@ pub fn download_rift(
     binary_id: &str,
     cookie: &str,
     cb: &dyn Fn(u64, u64),
-) -> Result<(), String> {
+) -> QdResult<()> {
     let http = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(180))
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) QD/1.0")
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| QdError::network("Rift", e))?;
     let mani_url =
         format!("https://securecdn.oculus.com/binaries/download/?id={binary_id}&get_manifest=1");
     let resp = http
         .get(&mani_url)
         .header("Cookie", cookie)
         .send()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| QdError::network("Manifiesto Rift", e))?;
     let status = resp.status().as_u16();
-    let bytes = resp.bytes().map_err(|e| e.to_string())?.to_vec();
+    let bytes = resp
+        .bytes()
+        .map_err(|e| QdError::network("Manifiesto Rift", e))?
+        .to_vec();
     if status != 200 || bytes.len() < 4 || &bytes[0..2] != b"PK" {
         let head = String::from_utf8_lossy(&bytes[..bytes.len().min(160)]).to_string();
         crate::meta_auth::note("rift", &format!("manifiesto HTTP {status}: {head}"));
-        return Err(format!(
-            "Manifiesto Rift: HTTP {status}. Reenlaza la sesión del navegador."
-        ));
+        return Err(QdError::Http {
+            context: "Manifiesto Rift (reenlaza la sesión del navegador)".into(),
+            status,
+        });
     }
-    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| QdError::data(format!("ZIP Rift: {e}")))?;
     let mut manifest = String::new();
     for i in 0..zip.len() {
-        let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
+        let mut f = zip
+            .by_index(i)
+            .map_err(|e| QdError::data(format!("ZIP Rift: {e}")))?;
         if f.name().ends_with(".json") {
-            f.read_to_string(&mut manifest).map_err(|e| e.to_string())?;
+            f.read_to_string(&mut manifest)
+                .map_err(|e| QdError::io("Manifiesto Rift", e))?;
             break;
         }
     }
     if manifest.is_empty() {
-        return Err("Manifiesto Rift vacío.".into());
+        return Err(QdError::data("Manifiesto Rift vacío."));
     }
-    let v: serde_json::Value = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&manifest)?;
     let files = v.get("files").and_then(|x| x.as_object()).ok_or_else(|| {
         let keys: Vec<String> = v
             .as_object()
             .map(|o| o.keys().cloned().collect())
             .unwrap_or_default();
         crate::meta_auth::note("rift", &format!("manifiesto sin files: {}", keys.join(",")));
-        "Manifiesto Rift con forma desconocida.".to_string()
+        QdError::data("Manifiesto Rift con forma desconocida.")
     })?;
     let total: u64 = files.values().map(|f| u64f(f.get("size"))).sum();
     let mut done = 0u64;
     cb(0, total);
-    std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dest_dir).map_err(|e| QdError::io("Carpeta Rift", e))?;
     for (rel, f) in files {
         if rel.contains("..") {
             continue;
         }
         let dest = dest_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
         if let Some(p) = dest.parent() {
-            std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(p).map_err(|e| QdError::io("Carpeta Rift", e))?;
         }
-        let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+        let mut out = std::fs::File::create(&dest).map_err(|e| QdError::io("Fichero Rift", e))?;
         // Forma real (manifiestos locales del cliente PC):
         // segments: [[offset, sha256hex, tam_comp], ...], segmentSize 10MB.
         let segs: Vec<String> = f
@@ -111,18 +121,26 @@ pub fn download_rift(
                 .get(&url)
                 .header("Cookie", cookie)
                 .send()
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| QdError::network("Segmento Rift", e))?;
             if !resp.status().is_success() {
-                return Err(format!("Segmento Rift: HTTP {}.", resp.status()));
+                return Err(QdError::Http {
+                    context: "Segmento Rift".into(),
+                    status: resp.status().as_u16(),
+                });
             }
-            let body = resp.bytes().map_err(|e| e.to_string())?.to_vec();
+            let body = resp
+                .bytes()
+                .map_err(|e| QdError::network("Segmento Rift", e))?
+                .to_vec();
             if body.len() < 2 {
-                return Err("Segmento Rift vacío.".into());
+                return Err(QdError::data("Segmento Rift vacío."));
             }
             let mut dec = flate2::read::DeflateDecoder::new(&body[2..]);
             let mut buf = Vec::new();
-            dec.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-            out.write_all(&buf).map_err(|e| e.to_string())?;
+            dec.read_to_end(&mut buf)
+                .map_err(|e| QdError::data(format!("Segmento Rift: {e}")))?;
+            out.write_all(&buf)
+                .map_err(|e| QdError::io("Fichero Rift", e))?;
             done += buf.len() as u64;
             cb(done, total);
         }

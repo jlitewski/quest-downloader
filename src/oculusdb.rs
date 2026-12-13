@@ -3,6 +3,9 @@
 use serde_json::Value;
 use std::time::Duration;
 
+use crate::error::{QdError, QdResult};
+use crate::lang::m;
+
 const OCULUSDB: &str = "https://oculusdb.rui2015.me";
 const OCAPI: &str = "https://www.meta.com/ocapi/graphql";
 const ARTWORK_DOC: &str = "6549406941839522";
@@ -41,7 +44,7 @@ fn s(v: Option<&Value>) -> String {
     v.and_then(|x| x.as_str()).unwrap_or("").to_string()
 }
 
-pub fn search_store(query: &str, limit: usize) -> Result<Vec<StoreApp>, String> {
+pub fn search_store(query: &str, limit: usize) -> QdResult<Vec<StoreApp>> {
     let q: String = query
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -61,9 +64,17 @@ pub fn search_store(query: &str, limit: usize) -> Result<Vec<StoreApp>, String> 
     let raw: Value = client()
         .get(format!("{OCULUSDB}/api/v1/search/{q}"))
         .send()
-        .map_err(|e| e.to_string())?
-        .json()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            QdError::network(
+                m(
+                    &crate::cur_lang(),
+                    "OculusDB no respondió",
+                    "OculusDB did not respond",
+                ),
+                e,
+            )
+        })?
+        .json()?;
     let mut apps = vec![];
     for a in raw
         .as_array()
@@ -263,8 +274,17 @@ pub fn artwork_list(app_id: &str) -> Vec<String> {
     urls
 }
 
-pub fn download_cover(url: &str) -> Result<Vec<u8>, String> {
-    let resp = client().get(url).send().map_err(|e| e.to_string())?;
+pub fn download_cover(url: &str) -> QdResult<Vec<u8>> {
+    let resp = client().get(url).send().map_err(|e| {
+        QdError::network(
+            m(
+                &crate::cur_lang(),
+                "No se pudo descargar la carátula",
+                "Could not download the cover",
+            ),
+            e,
+        )
+    })?;
     let ct = resp
         .headers()
         .get("content-type")
@@ -272,11 +292,14 @@ pub fn download_cover(url: &str) -> Result<Vec<u8>, String> {
         .unwrap_or("")
         .to_string();
     if !ct.contains("image") {
-        return Err("no es imagen".into());
+        return Err(QdError::message("no es imagen"));
     }
-    let data = resp.bytes().map_err(|e| e.to_string())?.to_vec();
+    let data = resp
+        .bytes()
+        .map_err(|e| QdError::network("carátula", e))?
+        .to_vec();
     if data.len() < 2000 {
-        return Err("vacía".into());
+        return Err(QdError::message("vacía"));
     }
     Ok(data)
 }

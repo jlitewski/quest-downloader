@@ -7,6 +7,7 @@
 use std::time::{Duration, Instant};
 
 use crate::browser::{Bidi, ChromiumEngine, Engine, NetworkBatch, NetworkBody, NetworkStats};
+use crate::error::{QdError, QdResult};
 use crate::lock::lock;
 
 #[cfg(windows)]
@@ -25,18 +26,18 @@ pub fn web_profile() -> std::path::PathBuf {
 
 /// La importación de pedidos usa CDP (Chromium) o BiDi (Firefox). Solo si no
 /// hay ninguno se avisa; el mensaje aclara que la vinculación no falla.
-fn needs_supported_browser() -> String {
-    crate::tr(
+fn needs_supported_browser() -> QdError {
+    QdError::unsupported(crate::tr(
         &crate::cur_lang(),
         "No se encontró un navegador compatible para importar el historial de pedidos (Chrome, Chromium, Edge o Firefox); la vinculación de la cuenta no se ve afectada.",
-    )
+    ))
 }
 
-fn needs_chromium_rift() -> String {
-    crate::tr(
+fn needs_chromium_rift() -> QdError {
+    QdError::unsupported(crate::tr(
         &crate::cur_lang(),
         "Las descargas Rift necesitan Chrome, Chromium o Edge. Firefox no es compatible con este paso.",
-    )
+    ))
 }
 
 #[cfg(all(test, not(windows)))]
@@ -246,12 +247,12 @@ mod tests {
     }
 
     impl Engine for FakeEngine {
-        fn navigate(&mut self, url: &str) -> Result<(), String> {
+        fn navigate(&mut self, url: &str) -> QdResult<()> {
             self.navigated.push(url.to_string());
             Ok(())
         }
 
-        fn eval(&mut self, expression: &str) -> Result<serde_json::Value, String> {
+        fn eval(&mut self, expression: &str) -> QdResult<serde_json::Value> {
             if expression.contains("document.body.innerText") {
                 return Ok(serde_json::Value::String("N.º de pedido".into()));
             }
@@ -725,11 +726,6 @@ impl Default for CaptureOptions {
     }
 }
 
-/// Errores de transporte que conviene reintentar mientras se espera el login.
-fn is_transient(e: &str) -> bool {
-    crate::browser::is_timeout(e) || e.contains("CDP sin respuesta")
-}
-
 /// ¿La página de pedidos ya está visible (login hecho)?
 fn wait_ready(engine: &mut dyn Engine, deadline: Instant) -> bool {
     loop {
@@ -739,7 +735,7 @@ fn wait_ready(engine: &mut dyn Engine, deadline: Instant) -> bool {
         let t = match engine.eval("document.body.innerText.slice(0,2000)") {
             Ok(v) => v.as_str().unwrap_or("").to_string(),
             // Un timeout de socket no invalida el login: se reintenta.
-            Err(e) if is_transient(&e) => {
+            Err(e) if e.is_timeout() => {
                 std::thread::sleep(Duration::from_secs(3));
                 continue;
             }
@@ -803,13 +799,13 @@ fn capture_orders(
     progress: &dyn Fn(Vec<(String, String, String)>),
     deadline: Instant,
     opts: &CaptureOptions,
-) -> Result<Vec<(String, String, String)>, String> {
+) -> QdResult<Vec<(String, String, String)>> {
     // La captura de red debe estar activa antes de navegar para no perder la
     // primera página (en BiDi es un no-op).
     engine.network_enable()?;
     engine.navigate(ORDERS_URL)?;
     if !wait_ready(engine, deadline) {
-        return Err("sin login en pedidos".into());
+        return Err(QdError::NoLogin);
     }
     crate::meta_auth::note("pedidos", "lista visible, capturando");
     if pid != 0 {
@@ -898,13 +894,13 @@ fn headless_listed(port: u16) -> bool {
 }
 
 /// Cabecera Cookie completa (con valores) para la sesión del navegador.
-pub fn browser_cookies(port: u16) -> Result<String, String> {
+pub fn browser_cookies(port: u16) -> QdResult<String> {
     let mut engine = ChromiumEngine::connect(port, Instant::now() + Duration::from_secs(25))?;
     engine.cookies()
 }
 
 /// Espera la lista de pedidos (tras login) sin capturar nada.
-fn wait_orders(port: u16, secs: u64) -> Result<(), String> {
+fn wait_orders(port: u16, secs: u64) -> QdResult<()> {
     let mut engine = ChromiumEngine::connect(port, Instant::now() + Duration::from_secs(60))?;
     engine.network_enable()?;
     engine.navigate(ORDERS_URL)?;
@@ -912,7 +908,7 @@ fn wait_orders(port: u16, secs: u64) -> Result<(), String> {
     if wait_ready(&mut engine, deadline) {
         Ok(())
     } else {
-        Err("sin login en pedidos".into())
+        Err(QdError::NoLogin)
     }
 }
 
@@ -925,10 +921,10 @@ fn now_secs() -> u64 {
 
 /// Sesión web para Rift: headless si vale, visible con login si no.
 /// Devuelve cabecera Cookie lista para usar desde Rust.
-pub fn rift_session() -> Result<String, String> {
+pub fn rift_session() -> QdResult<String> {
     let port = {
-        let s = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-        s.local_addr().map_err(|e| e.to_string())?.port()
+        let s = std::net::TcpListener::bind("127.0.0.1:0")?;
+        s.local_addr()?.port()
     };
     let profile = web_profile();
     std::fs::create_dir_all(&profile).ok();
@@ -958,8 +954,13 @@ pub fn rift_session() -> Result<String, String> {
         let _ = headless.wait();
         std::thread::sleep(Duration::from_secs(2));
     }
-    let mut child = crate::browser::launch_chromium(&exe, port, &profile, ORDERS_URL)
-        .map_err(|e| format!("No se pudo abrir el navegador: {e}"))?;
+    let mut child =
+        crate::browser::launch_chromium(&exe, port, &profile, ORDERS_URL).map_err(|e| {
+            QdError::launch(
+                crate::tr(&crate::cur_lang(), "No se pudo abrir el navegador"),
+                e,
+            )
+        })?;
     crate::browser::center_window(child.id());
     crate::meta_auth::note("rift", "esperando login en la ventana");
     let r = wait_orders(port, 600).and_then(|_| browser_cookies(port));
@@ -976,7 +977,7 @@ pub fn rift_session() -> Result<String, String> {
 
 /// Pide una URL con el navegador (misma TLS + cookies) y devuelve estado.
 /// Sirve para saber si el CDN autoriza la sesión web (200+ZIP) o no.
-pub fn browser_get_status(port: u16, url: &str, secs: u64) -> Result<String, String> {
+pub fn browser_get_status(port: u16, url: &str, secs: u64) -> QdResult<String> {
     let mut engine = ChromiumEngine::connect(port, Instant::now() + Duration::from_secs(25))?;
     engine.request("Network.enable", "{}")?;
     // Vacía la cola de eventos previos.
@@ -985,7 +986,7 @@ pub fn browser_get_status(port: u16, url: &str, secs: u64) -> Result<String, Str
     let deadline = Instant::now() + Duration::from_secs(secs);
     loop {
         if Instant::now() > deadline {
-            return Err("Sin respuesta del CDN (cuelgue).".into());
+            return Err(QdError::timeout("CDN"));
         }
         // Primero la cola acumulada por otras lecturas.
         match engine.next_event() {
@@ -1028,7 +1029,7 @@ fn cdp_response_for(v: &serde_json::Value, url: &str) -> Option<String> {
 }
 
 /// Nombres de cookies visibles por CDP (sin valores, solo inventario).
-pub fn cookie_names(port: u16) -> Result<Vec<String>, String> {
+pub fn cookie_names(port: u16) -> QdResult<Vec<String>> {
     let mut engine = ChromiumEngine::connect(port, Instant::now() + Duration::from_secs(25))?;
     let mut out = vec![];
     for c in engine.cookie_values()? {
@@ -1042,10 +1043,10 @@ pub fn cookie_names(port: u16) -> Result<Vec<String>, String> {
 /// Login web interactivo (bypass manual del error 500).
 pub fn login_interactive(
     progress: &dyn Fn(Vec<(String, String, String)>),
-) -> Result<Vec<(String, String, String)>, String> {
+) -> QdResult<Vec<(String, String, String)>> {
     let port = {
-        let s = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-        s.local_addr().map_err(|e| e.to_string())?.port()
+        let s = std::net::TcpListener::bind("127.0.0.1:0")?;
+        s.local_addr()?.port()
     };
     let profile = web_profile();
     std::fs::create_dir_all(&profile).ok();
@@ -1066,7 +1067,7 @@ fn orders_chromium(
     port: u16,
     profile: &std::path::Path,
     progress: &dyn Fn(Vec<(String, String, String)>),
-) -> Result<Vec<(String, String, String)>, String> {
+) -> QdResult<Vec<(String, String, String)>> {
     // Limpia cachés de disco (conserva cookies/sesión): cuerpos siempre frescos.
     for d in [
         "Default/Cache",
@@ -1110,8 +1111,13 @@ fn orders_chromium(
         std::thread::sleep(Duration::from_secs(2));
     }
     // 2) Visible para loguearse.
-    let mut child = crate::browser::launch_chromium(exe, port, profile, ORDERS_URL)
-        .map_err(|e| format!("No se pudo abrir el navegador: {e}"))?;
+    let mut child =
+        crate::browser::launch_chromium(exe, port, profile, ORDERS_URL).map_err(|e| {
+            QdError::launch(
+                crate::tr(&crate::cur_lang(), "No se pudo abrir el navegador"),
+                e,
+            )
+        })?;
     let mut engine = match ChromiumEngine::connect(port, Instant::now() + Duration::from_secs(60)) {
         Ok(e) => e,
         Err(e) => {
@@ -1139,7 +1145,7 @@ fn orders_firefox(
     port: u16,
     profile: &std::path::Path,
     progress: &dyn Fn(Vec<(String, String, String)>),
-) -> Result<Vec<(String, String, String)>, String> {
+) -> QdResult<Vec<(String, String, String)>> {
     // 1) Invisible: si la sesión ya vale, no molesta con una ventana.
     crate::meta_auth::note("pedidos", "Firefox: intento invisible");
     let headless_deadline = Instant::now() + Duration::from_secs(20);
@@ -1175,7 +1181,9 @@ fn orders_firefox(
     // 2) Visible para loguearse.
     crate::meta_auth::note("pedidos", "Firefox: ventana visible para login");
     let mut child = crate::browser::launch_firefox_url(exe, port, profile, ORDERS_URL, false)
-        .map_err(|e| format!("No se pudo abrir Firefox: {e}"))?;
+        .map_err(|e| {
+            QdError::launch(crate::tr(&crate::cur_lang(), "No se pudo abrir Firefox"), e)
+        })?;
     crate::browser::center_window(child.id());
     let connect_deadline = Instant::now() + Duration::from_secs(60);
     let mut engine = match Bidi::connect(port, connect_deadline) {

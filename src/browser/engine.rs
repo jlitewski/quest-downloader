@@ -6,6 +6,8 @@
 
 use serde_json::Value;
 
+use crate::error::{QdError, QdResult};
+
 /// Cuerpo de red asociado a una URL, devuelto por motores con captura.
 pub(crate) struct NetworkBody {
     pub url: String,
@@ -36,10 +38,10 @@ pub(crate) struct NetworkBatch {
 }
 
 pub(crate) trait Engine {
-    fn navigate(&mut self, url: &str) -> Result<(), String>;
+    fn navigate(&mut self, url: &str) -> QdResult<()>;
 
     /// Evalúa JavaScript y devuelve el valor serializable.
-    fn eval(&mut self, expression: &str) -> Result<Value, String>;
+    fn eval(&mut self, expression: &str) -> QdResult<Value>;
 
     /// Igual que [`Engine::eval`], pero solo devuelve cadenas.
     fn eval_string(&mut self, expression: &str) -> String {
@@ -58,7 +60,7 @@ pub(crate) trait Engine {
     fn close(&mut self) {}
 
     /// Activa la captura de red si el motor la soporta.
-    fn network_enable(&mut self) -> Result<(), String> {
+    fn network_enable(&mut self) -> QdResult<()> {
         Ok(())
     }
 
@@ -73,7 +75,11 @@ pub(crate) trait Engine {
     }
 
     /// Cabecera Cookie de la sesión web (para descargas Rift).
-    fn cookies(&mut self) -> Result<String, String> {
-        Err("El motor no expone cookies.".into())
+    fn cookies(&mut self) -> QdResult<String> {
+        Err(QdError::unsupported(crate::lang::m(
+            &crate::cur_lang(),
+            "El motor no expone cookies.",
+            "The engine does not expose cookies.",
+        )))
     }
 }

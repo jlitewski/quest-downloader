@@ -1,5 +1,6 @@
 //! Tipos de estado compartidos y utilidades de nombres/rutas.
 
+use crate::error::{QdError, QdResult};
 use crate::{meta_auth, oculusdb, store};
 use eframe::egui;
 
@@ -22,17 +23,31 @@ pub(crate) struct PlanDlg {
     pub(crate) langs: Vec<(bool, String, Vec<meta_auth::PlanFile>)>,
 }
 
+/// Página de biblioteca devuelta por el sync de Meta.
+pub(crate) struct SyncPage {
+    pub(crate) alias: String,
+    pub(crate) uid: String,
+    pub(crate) games: Vec<meta_auth::LibGame>,
+}
+
 pub(crate) enum AsyncMsg {
     Search(Vec<oculusdb::StoreApp>),
-    Sync(String, String, Vec<meta_auth::LibGame>),
-    Plan(String, Result<meta_auth::Plan, String>),
+    Sync(QdResult<SyncPage>),
+    Plan(String, QdResult<meta_auth::Plan>),
     Cover(String, Vec<u8>),
-    Linked(Result<String, String>),
-    ImportOrders(Result<Vec<meta_auth::LibGame>, String>),
+    Linked(QdResult<String>),
+    ImportOrders(QdResult<Vec<meta_auth::LibGame>>),
     ImportProgress(Vec<meta_auth::LibGame>),
     RiftStatus(String),
     RiftDone(()),
     PlatformDone((u32, u32)),
+    /// Trabajo de descarga creado para un juego.
+    JobAdded {
+        app: String,
+        job: String,
+    },
+    /// Fallo al preparar una descarga (token, plan o URL).
+    DownloadFailed(QdError),
 }
 
 pub(crate) fn game_platform(g: &store::Game) -> String {

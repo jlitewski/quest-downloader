@@ -1,8 +1,9 @@
 //! Sincronización con Meta: biblioteca, pedidos, vinculación.
 
 use crate::app::App;
+use crate::error::QdResult;
 use crate::lang::tr;
-use crate::model::{norm_name, AsyncMsg};
+use crate::model::{norm_name, AsyncMsg, SyncPage};
 use crate::{meta_auth, store};
 
 impl App {
@@ -18,21 +19,18 @@ impl App {
         let pid = std::process::id();
         crate::meta_auth::note("sync", &format!("hilo pid={pid}"));
         std::thread::spawn(move || {
-            let out = (|| -> Result<(String, String, Vec<meta_auth::LibGame>), String> {
+            let out = (|| -> QdResult<SyncPage> {
                 let token = meta_auth::profile_token()?;
-                meta_auth::fetch_library(&token)
+                let (alias, uid, games) = meta_auth::fetch_library(&token)?;
+                Ok(SyncPage { alias, uid, games })
             })();
-            match out {
-                Ok((alias, uid, games)) => {
-                    crate::meta_auth::note("sync", "enviando ok");
-                    tx.send(AsyncMsg::Sync(alias, uid, games)).ok();
+            match &out {
+                Ok(page) => {
+                    crate::meta_auth::note("sync", &format!("enviando {} juegos", page.games.len()))
                 }
-                Err(e) => {
-                    crate::meta_auth::note("sync", "enviando err");
-                    tx.send(AsyncMsg::Sync(String::new(), format!("ERR:{e}"), vec![]))
-                        .ok();
-                }
+                Err(e) => crate::meta_auth::note("sync", &format!("error: {e}")),
             }
+            tx.send(AsyncMsg::Sync(out)).ok();
         });
     }
 
@@ -124,22 +122,8 @@ impl App {
         self.verify_platforms();
     }
 
-    pub(crate) fn apply_sync(
-        &mut self,
-        alias: String,
-        uid: String,
-        games: Vec<meta_auth::LibGame>,
-    ) {
-        if uid.starts_with("ERR:") {
-            self.syncing = false;
-            // Ante el 500 no se reintenta solo: botón parpadeante de bypass.
-            if uid.contains("500") {
-                crate::meta_auth::note("biblioteca", "500 en sync; mostrando bypass");
-                self.bypass_500 = true;
-                self.status = tr(&self.lang, "Error 500, pulsa aquí para bypass");
-            }
-            return;
-        }
+    pub(crate) fn apply_sync(&mut self, page: SyncPage) {
+        let SyncPage { alias, uid, games } = page;
         if !alias.is_empty() {
             store::set_setting("meta_name", &alias);
             self.account = alias;

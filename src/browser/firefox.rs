@@ -4,7 +4,8 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use super::engine::Engine;
-use super::ws::{is_timeout, Ws};
+use super::ws::Ws;
+use crate::error::{QdError, QdResult};
 use serde_json::Value;
 
 /// Lanza Firefox con BiDi. `headless` para capturas sin ventana.
@@ -43,17 +44,17 @@ fn bidi_cmd(
     method: &str,
     params: &str,
     deadline: Instant,
-) -> Result<Value, String> {
+) -> QdResult<Value> {
     ws.send_text(&format!(
         r#"{{"id":{id},"method":"{method}","params":{params}}}"#
     ))?;
     loop {
         if Instant::now() > deadline {
-            return Err("BiDi: sin respuesta.".into());
+            return Err(QdError::timeout("BiDi"));
         }
         let text = match ws.recv_text() {
             Ok(t) => t,
-            Err(e) if is_timeout(&e) => continue,
+            Err(e) if e.is_timeout() => continue,
             Err(e) => return Err(e),
         };
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -61,11 +62,11 @@ fn bidi_cmd(
             return Ok(v);
         }
         if v.get("type").and_then(|t| t.as_str()) == Some("error") {
-            return Err(v
-                .get("message")
-                .and_then(|x| x.as_str())
-                .unwrap_or("BiDi error")
-                .to_string());
+            return Err(QdError::protocol(
+                v.get("message")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("BiDi error"),
+            ));
         }
         // eventos que lleguen antes de tiempo se ignoran aquí
     }
@@ -76,16 +77,16 @@ fn bidi_ok(r: &Value) -> bool {
 }
 
 /// Espera el redirect oculus:// vía WebDriver BiDi (Firefox).
-pub(crate) fn bidi_wait(port: u16, deadline: Instant, url: &str) -> Result<String, String> {
+pub(crate) fn bidi_wait(port: u16, deadline: Instant, url: &str) -> QdResult<String> {
     let mut ws = loop {
         if Instant::now() > deadline {
-            return Err("BiDi: sin respuesta.".into());
+            return Err(QdError::timeout("BiDi"));
         }
         match Ws::connect("127.0.0.1", port, "/session") {
             Ok(w) => {
                 w.stream
                     .set_read_timeout(Some(Duration::from_secs(1)))
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| QdError::io("WebSocket", e))?;
                 break w;
             }
             Err(_) => std::thread::sleep(Duration::from_millis(500)),
@@ -99,7 +100,7 @@ pub(crate) fn bidi_wait(port: u16, deadline: Instant, url: &str) -> Result<Strin
         deadline,
     )?;
     if !bidi_ok(&r) {
-        return Err("BiDi: sesión no creada.".into());
+        return Err(QdError::protocol("BiDi: sesión no creada."));
     }
     let r = bidi_cmd(
         &mut ws,
@@ -109,7 +110,7 @@ pub(crate) fn bidi_wait(port: u16, deadline: Instant, url: &str) -> Result<Strin
         deadline,
     )?;
     if !bidi_ok(&r) {
-        return Err("BiDi: suscripción rechazada.".into());
+        return Err(QdError::protocol("BiDi: suscripción rechazada."));
     }
     // Firefox ya abrió una ventana con about:blank: reutilizarla evita que
     // aparezcan dos ventanas. Solo se crea otra si no hay ninguna.
@@ -138,20 +139,20 @@ pub(crate) fn bidi_wait(port: u16, deadline: Instant, url: &str) -> Result<Strin
             .to_string();
     }
     if ctx.is_empty() {
-        return Err("BiDi: sin ventana.".into());
+        return Err(QdError::protocol("BiDi: sin ventana."));
     }
     let nav = serde_json::json!({ "context": ctx, "url": url }).to_string();
     let r = bidi_cmd(&mut ws, id, "browsingContext.navigate", &nav, deadline)?;
     if !bidi_ok(&r) {
-        return Err("BiDi: navegación rechazada.".into());
+        return Err(QdError::protocol("BiDi: navegación rechazada."));
     }
     loop {
         if Instant::now() > deadline {
-            return Err("BiDi: tiempo agotado.".into());
+            return Err(QdError::timeout("BiDi"));
         }
         let text = match ws.recv_text() {
             Ok(t) => t,
-            Err(e) if is_timeout(&e) => continue,
+            Err(e) if e.is_timeout() => continue,
             Err(e) => return Err(e),
         };
         let ev: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -194,16 +195,16 @@ pub(crate) struct Bidi {
 }
 
 impl Bidi {
-    pub(crate) fn connect(port: u16, deadline: Instant) -> Result<Self, String> {
+    pub(crate) fn connect(port: u16, deadline: Instant) -> QdResult<Self> {
         let mut ws = loop {
             if Instant::now() > deadline {
-                return Err("BiDi: sin respuesta.".into());
+                return Err(QdError::timeout("BiDi"));
             }
             match Ws::connect("127.0.0.1", port, "/session") {
                 Ok(w) => {
                     w.stream
                         .set_read_timeout(Some(Duration::from_secs(1)))
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| QdError::io("WebSocket", e))?;
                     break w;
                 }
                 Err(_) => std::thread::sleep(Duration::from_millis(500)),
@@ -217,7 +218,7 @@ impl Bidi {
             deadline,
         )?;
         if !bidi_ok(&r) {
-            return Err("BiDi: sesión no creada.".into());
+            return Err(QdError::protocol("BiDi: sesión no creada."));
         }
         let mut bidi = Self {
             ws,
@@ -230,7 +231,7 @@ impl Bidi {
     }
 
     /// Reutiliza la ventana que Firefox abrió al arrancar.
-    fn find_context(&mut self, deadline: Instant) -> Result<String, String> {
+    fn find_context(&mut self, deadline: Instant) -> QdResult<String> {
         let id = self.take_id();
         let mut ctx = bidi_cmd(
             &mut self.ws,
@@ -262,7 +263,7 @@ impl Bidi {
                 .to_string();
         }
         if ctx.is_empty() {
-            Err("BiDi: sin ventana.".into())
+            Err(QdError::protocol("BiDi: sin ventana."))
         } else {
             Ok(ctx)
         }
@@ -278,7 +279,7 @@ impl Bidi {
         self.deadline = deadline;
     }
 
-    pub(crate) fn navigate(&mut self, url: &str) -> Result<(), String> {
+    pub(crate) fn navigate(&mut self, url: &str) -> QdResult<()> {
         let id = self.take_id();
         let params = serde_json::json!({ "context": self.context, "url": url }).to_string();
         let r = bidi_cmd(
@@ -291,12 +292,12 @@ impl Bidi {
         if bidi_ok(&r) {
             Ok(())
         } else {
-            Err("BiDi: navegación rechazada.".into())
+            Err(QdError::protocol("BiDi: navegación rechazada."))
         }
     }
 
     /// Evalúa JavaScript en la página y devuelve el valor serializable.
-    pub(crate) fn eval(&mut self, expression: &str) -> Result<Value, String> {
+    pub(crate) fn eval(&mut self, expression: &str) -> QdResult<Value> {
         let id = self.take_id();
         let params = serde_json::json!({
             "expression": expression,
@@ -317,11 +318,11 @@ impl Bidi {
 }
 
 impl Engine for Bidi {
-    fn navigate(&mut self, url: &str) -> Result<(), String> {
+    fn navigate(&mut self, url: &str) -> QdResult<()> {
         Bidi::navigate(self, url)
     }
 
-    fn eval(&mut self, expression: &str) -> Result<Value, String> {
+    fn eval(&mut self, expression: &str) -> QdResult<Value> {
         Bidi::eval(self, expression)
     }
 

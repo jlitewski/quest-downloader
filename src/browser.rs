@@ -8,6 +8,8 @@
 use std::process::Child;
 use std::time::{Duration, Instant};
 
+use crate::error::{QdError, QdResult};
+
 mod chromium;
 mod engine;
 mod firefox;
@@ -18,7 +20,7 @@ pub(crate) use chromium::{
 };
 pub(crate) use engine::{Engine, NetworkBatch, NetworkBody, NetworkStats};
 pub(crate) use firefox::{launch_firefox, launch_firefox_url, Bidi};
-pub(crate) use ws::{is_timeout, Ws};
+pub(crate) use ws::Ws;
 
 /// Centra la ventana principal del pid (1100x750): el login no queda
 /// escondido en un borde. Best-effort con reintentos.
@@ -307,12 +309,12 @@ fn edge_login(
     port: u16,
     profile: &std::path::Path,
     deadline: Instant,
-) -> Result<(Child, String), String> {
+) -> QdResult<(Child, String)> {
     let exe = crate::meta_auth::edge_path()?;
     let mut child = launch_chromium(&exe, port, profile, confirm).map_err(|e| {
-        format!(
-            "{}: {e}",
-            crate::tr(&crate::cur_lang(), "No se pudo abrir el navegador")
+        QdError::launch(
+            crate::tr(&crate::cur_lang(), "No se pudo abrir el navegador"),
+            e,
         )
     })?;
     center_window(child.id());
@@ -327,11 +329,7 @@ fn edge_login(
 
 /// Abre el login en el navegador predeterminado y espera el redirect.
 /// Si falla, reintenta con Edge. Devuelve (proceso, url de retorno).
-pub fn login(
-    confirm: &str,
-    port: u16,
-    profile: &std::path::Path,
-) -> Result<(Child, String), String> {
+pub fn login(confirm: &str, port: u16, profile: &std::path::Path) -> QdResult<(Child, String)> {
     let deadline = Instant::now() + Duration::from_secs(600);
     match detect() {
         DefaultBrowser::Firefox(exe) => {
@@ -436,7 +434,7 @@ mod tests {
             "BiDi abortó demasiado pronto ({elapsed:?}): {result:?}"
         );
         assert!(
-            matches!(&result, Err(e) if e.contains("tiempo agotado")),
+            matches!(&result, Err(e) if e.is_timeout()),
             "resultado inesperado: {result:?}"
         );
     }

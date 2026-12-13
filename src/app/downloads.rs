@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::downloader::JobStatus;
+use crate::error::{QdError, QdResult};
 use crate::lang::{is_lang_file, lang_detect, tr};
 use crate::model::{apk_name, game_folder, mb, to_store_app, AsyncMsg, PlanDlg};
 use crate::{meta_auth, oculusdb, store};
@@ -18,16 +19,13 @@ impl App {
         let tx = self.tx.clone();
         let id = app.id.clone();
         std::thread::spawn(move || {
-            let r = (|| -> Result<meta_auth::Plan, String> {
+            let r = (|| -> QdResult<meta_auth::Plan> {
                 let token = meta_auth::profile_token()?;
                 // Sin entitlement, el CDN devuelve 404 y el fallo parecía mudo.
                 let uid = store::get_setting("meta_user_id");
                 if !uid.is_empty() {
                     if let Some(false) = meta_auth::item_entitlement(&token, &uid, &id) {
-                        return Err(tr(
-                            &crate::cur_lang(),
-                            "Este juego no está en tu cuenta de Meta. Añádelo en la Meta Store antes de descargar.",
-                        ));
+                        return Err(QdError::NotEntitled);
                     }
                 }
                 meta_auth::plan(&token, &id)
@@ -44,7 +42,7 @@ impl App {
         let app_c = app.clone();
         let lang_c = self.lang.clone();
         std::thread::spawn(move || {
-            let r = (|| -> Result<(), String> {
+            let r = (|| -> QdResult<()> {
                 let token = meta_auth::profile_token()?;
                 let plan = meta_auth::plan(&token, &app_c.id)?;
                 if plan.rift {
@@ -107,13 +105,16 @@ impl App {
                         folder.join(&obb).join(&name)
                     };
                     let jid = dm.add(&dm, format!("{} · {name}", plan.name), url, dest);
-                    tx.send(AsyncMsg::Linked(Ok(format!("JOB:{}:{jid}", app_c.id))))
-                        .ok();
+                    tx.send(AsyncMsg::JobAdded {
+                        app: app_c.id.clone(),
+                        job: jid,
+                    })
+                    .ok();
                 }
                 Ok(())
             })();
             if let Err(e) = r {
-                tx.send(AsyncMsg::Linked(Err(format!("DL:{e}")))).ok();
+                tx.send(AsyncMsg::DownloadFailed(e)).ok();
             }
         });
     }
@@ -127,40 +128,57 @@ impl App {
                     self.results = r.into_iter().filter(|a| a.platform != "rift").collect();
                     self.searching = false;
                 }
-                AsyncMsg::Sync(alias, uid, games) => {
-                    if uid.starts_with("ERR:") {
-                        crate::meta_auth::note(
-                            "poll",
-                            &format!("sync ERR: {}", uid.chars().take(80).collect::<String>()),
-                        );
-                    }
-                    let n = games.len();
-                    let err = uid.starts_with("ERR:");
-                    self.apply_sync(alias, uid, games);
-                    // Sync parcial (primera página): completa solo vía pedidos.
-                    if !err && n > 0 {
-                        let pre = self.pre_sync_owned;
-                        if n < pre || (pre == 0 && n >= 9) {
-                            if crate::browser::orders_supported() {
-                                crate::meta_auth::note(
-                                    "sync",
-                                    &format!("parcial {n}/{pre}: encadenando pedidos"),
-                                );
-                                self.status = tr(&lang, "Sync parcial, completando vía web…");
-                                self.do_import_orders();
-                            } else {
-                                crate::meta_auth::note(
-                                    "sync",
-                                    &format!("parcial {n}/{pre}: sin navegador compatible"),
-                                );
-                                self.status = tr(
-                                    &lang,
-                                    "Biblioteca parcial: no se encontró un navegador compatible para importar pedidos.",
-                                );
+                AsyncMsg::Sync(r) => match r {
+                    Ok(page) => {
+                        let n = page.games.len();
+                        self.apply_sync(page);
+                        // Sync parcial (primera página): completa solo vía pedidos.
+                        if n > 0 {
+                            let pre = self.pre_sync_owned;
+                            if n < pre || (pre == 0 && n >= 9) {
+                                if crate::browser::orders_supported() {
+                                    crate::meta_auth::note(
+                                        "sync",
+                                        &format!("parcial {n}/{pre}: encadenando pedidos"),
+                                    );
+                                    self.status = tr(&lang, "Sync parcial, completando vía web…");
+                                    self.do_import_orders();
+                                } else {
+                                    crate::meta_auth::note(
+                                        "sync",
+                                        &format!("parcial {n}/{pre}: sin navegador compatible"),
+                                    );
+                                    self.status = tr(
+                                        &lang,
+                                        "Biblioteca parcial: no se encontró un navegador compatible para importar pedidos.",
+                                    );
+                                }
                             }
                         }
                     }
-                }
+                    Err(e) => {
+                        self.syncing = false;
+                        crate::meta_auth::note(
+                            "sync",
+                            &format!(
+                                "fallo: {}",
+                                e.to_string().chars().take(160).collect::<String>()
+                            ),
+                        );
+                        // Ante el 500 no se reintenta solo: botón parpadeante de bypass.
+                        if e.is_http_500() {
+                            crate::meta_auth::note("biblioteca", "500 en sync; mostrando bypass");
+                            self.bypass_500 = true;
+                            self.status = tr(&lang, "Error 500, pulsa aquí para bypass");
+                        } else {
+                            self.status = format!(
+                                "{}: {}",
+                                tr(&lang, "Error sincronizando"),
+                                e.to_string().chars().take(160).collect::<String>()
+                            );
+                        }
+                    }
+                },
                 AsyncMsg::ImportProgress(games) => {
                     Self::insert_import_games(&games);
                     self.refresh_library();
@@ -186,11 +204,14 @@ impl App {
                         self.status = format!(
                             "{}: {}",
                             tr(&lang, "Error importando"),
-                            e.chars().take(120).collect::<String>()
+                            e.to_string().chars().take(120).collect::<String>()
                         );
                         crate::meta_auth::note(
                             "pedidos",
-                            &format!("fallo: {}", e.chars().take(160).collect::<String>()),
+                            &format!(
+                                "fallo: {}",
+                                e.to_string().chars().take(160).collect::<String>()
+                            ),
                         );
                     }
                 },
@@ -307,23 +328,37 @@ impl App {
                                 format!("{}: {}", tr(&lang, "Error preparando la descarga"), e);
                             crate::meta_auth::note(
                                 "plan",
-                                &format!("error: {}", e.chars().take(160).collect::<String>()),
+                                &format!(
+                                    "error: {}",
+                                    e.to_string().chars().take(160).collect::<String>()
+                                ),
                             );
                         }
                     }
                     let _ = id;
                 }
                 AsyncMsg::Cover(id, bytes) => self.load_cover(ctx, &id, &bytes),
+                AsyncMsg::JobAdded { app, job } => {
+                    self.game_jobs.entry(app).or_default().push(job);
+                }
+                AsyncMsg::DownloadFailed(e) => {
+                    // Error de plan/token/URL al preparar la descarga:
+                    // se queda visible en la barra de estado.
+                    self.plan_dlg = None;
+                    self.status = format!(
+                        "{}: {}",
+                        tr(&lang, "Error al descargar"),
+                        e.to_string().chars().take(160).collect::<String>()
+                    );
+                    crate::meta_auth::note(
+                        "descarga",
+                        &format!(
+                            "error al preparar: {}",
+                            e.to_string().chars().take(160).collect::<String>()
+                        ),
+                    );
+                }
                 AsyncMsg::Linked(r) => match r {
-                    Ok(s) if s.starts_with("JOB:") => {
-                        let parts: Vec<&str> = s.split(':').collect();
-                        if parts.len() == 3 {
-                            self.game_jobs
-                                .entry(parts[1].to_string())
-                                .or_default()
-                                .push(parts[2].to_string());
-                        }
-                    }
                     Ok(alias) => {
                         self.linking = false;
                         if !alias.is_empty() {
@@ -334,29 +369,11 @@ impl App {
                     }
                     Err(e) => {
                         self.linking = false;
-                        if let Some(msg) = e.strip_prefix("DL:") {
-                            // Error de plan/token/URL al preparar la descarga:
-                            // se queda visible en la barra de estado.
-                            self.plan_dlg = None;
-                            self.status = format!(
-                                "{}: {}",
-                                tr(&lang, "Error al descargar"),
-                                msg.chars().take(160).collect::<String>()
-                            );
-                            crate::meta_auth::note(
-                                "descarga",
-                                &format!(
-                                    "error al preparar: {}",
-                                    msg.chars().take(160).collect::<String>()
-                                ),
-                            );
-                        } else {
-                            self.status = format!(
-                                "{}: {}",
-                                tr(&lang, "Error al vincular"),
-                                e.chars().take(120).collect::<String>()
-                            );
-                        }
+                        self.status = format!(
+                            "{}: {}",
+                            tr(&lang, "Error al vincular"),
+                            e.to_string().chars().take(120).collect::<String>()
+                        );
                     }
                 },
             }

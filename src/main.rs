@@ -6,6 +6,7 @@ mod app;
 mod browser;
 mod desktop;
 mod downloader;
+mod error;
 mod lang;
 mod lock;
 mod meta_auth;

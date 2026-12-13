@@ -4,8 +4,8 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use super::engine::{Engine, NetworkBatch, NetworkBody};
-use super::ws::{is_timeout, Ws};
-use crate::lang::m;
+use super::ws::Ws;
+use crate::error::{QdError, QdResult};
 use serde_json::Value;
 
 pub(crate) fn launch_chromium(
@@ -43,14 +43,14 @@ pub(crate) fn launch_chromium_headless(
         .spawn()
 }
 
-fn page_ws(port: u16, deadline: Instant) -> Result<Ws, String> {
+fn page_ws(port: u16, deadline: Instant) -> QdResult<Ws> {
     let http = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(3))
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| QdError::network("CDP", e))?;
     loop {
         if Instant::now() > deadline {
-            return Err("Sin pestaña.".into());
+            return Err(QdError::NoPage);
         }
         if let Ok(r) = http
             .get(format!("http://127.0.0.1:{port}/json/list"))
@@ -92,7 +92,7 @@ fn page_ws(port: u16, deadline: Instant) -> Result<Ws, String> {
                         let ws = Ws::connect("127.0.0.1", port, p)?;
                         ws.stream
                             .set_read_timeout(Some(Duration::from_secs(5)))
-                            .map_err(|e| e.to_string())?;
+                            .map_err(|e| QdError::io("WebSocket", e))?;
                         return Ok(ws);
                     }
                 }
@@ -111,7 +111,7 @@ pub(crate) struct ChromiumEngine {
 }
 
 impl ChromiumEngine {
-    pub(crate) fn connect(port: u16, deadline: Instant) -> Result<Self, String> {
+    pub(crate) fn connect(port: u16, deadline: Instant) -> QdResult<Self> {
         Ok(Self {
             ws: page_ws(port, deadline)?,
             next: 100,
@@ -122,7 +122,7 @@ impl ChromiumEngine {
 
     /// Envía un comando CDP sin esperar su respuesta (la respuesta llega como
     /// evento con `id` en `network_pump`).
-    fn send_cmd(&mut self, method: &str, params: &str) -> Result<u32, String> {
+    fn send_cmd(&mut self, method: &str, params: &str) -> QdResult<u32> {
         self.next += 1;
         let id = self.next;
         self.ws.send_text(&format!(
@@ -132,12 +132,12 @@ impl ChromiumEngine {
     }
 
     /// Envía un comando CDP y espera la respuesta con su mismo `id`.
-    pub(crate) fn request(&mut self, method: &str, params: &str) -> Result<Value, String> {
+    pub(crate) fn request(&mut self, method: &str, params: &str) -> QdResult<Value> {
         let id = self.send_cmd(method, params)?;
         let t0 = Instant::now();
         loop {
             if t0.elapsed() > Duration::from_secs(15) {
-                return Err("CDP sin respuesta.".into());
+                return Err(QdError::timeout("CDP"));
             }
             let text = self.ws.recv_text()?;
             let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -162,7 +162,7 @@ impl ChromiumEngine {
         serde_json::from_str(&text).ok()
     }
 
-    pub(crate) fn cookie_values(&mut self) -> Result<Vec<Value>, String> {
+    pub(crate) fn cookie_values(&mut self) -> QdResult<Vec<Value>> {
         let v = self.request("Network.getAllCookies", "{}")?;
         Ok(v.pointer("/result/cookies")
             .and_then(|x| x.as_array())
@@ -172,12 +172,12 @@ impl ChromiumEngine {
 }
 
 impl Engine for ChromiumEngine {
-    fn navigate(&mut self, url: &str) -> Result<(), String> {
+    fn navigate(&mut self, url: &str) -> QdResult<()> {
         let params = serde_json::json!({ "url": url }).to_string();
         self.request("Page.navigate", &params).map(|_| ())
     }
 
-    fn eval(&mut self, expression: &str) -> Result<Value, String> {
+    fn eval(&mut self, expression: &str) -> QdResult<Value> {
         let params =
             serde_json::json!({ "expression": expression, "returnByValue": true }).to_string();
         let v = self.request("Runtime.evaluate", &params)?;
@@ -213,7 +213,7 @@ impl Engine for ChromiumEngine {
         }
     }
 
-    fn network_enable(&mut self) -> Result<(), String> {
+    fn network_enable(&mut self) -> QdResult<()> {
         self.request("Network.enable", "{}")?;
         // Sin caché: si no, las respuestas vienen 304/vacías y no hay cuerpos.
         match self.request("Network.setCacheDisabled", r#"{"cacheDisabled":true}"#) {
@@ -371,7 +371,7 @@ impl Engine for ChromiumEngine {
         self.order_query.take()
     }
 
-    fn cookies(&mut self) -> Result<String, String> {
+    fn cookies(&mut self) -> QdResult<String> {
         let mut out = vec![];
         for c in self.cookie_values()? {
             let n = c.get("name").and_then(|x| x.as_str()).unwrap_or("");
@@ -381,25 +381,21 @@ impl Engine for ChromiumEngine {
             }
         }
         if out.is_empty() {
-            return Err("Sin cookies de sesión.".into());
+            return Err(QdError::NoCookies);
         }
         Ok(out.join("; "))
     }
 }
 
 /// Espera el redirect oculus:// (login por CDP) y devuelve la URL.
-pub(crate) fn wait_callback(port: u16, deadline: Instant) -> Result<String, String> {
+pub(crate) fn wait_callback(port: u16, deadline: Instant) -> QdResult<String> {
     let http = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| QdError::network("CDP", e))?;
     loop {
         if Instant::now() > deadline {
-            return Err(m(
-                &crate::cur_lang(),
-                "La ventana de Meta no se abrió.",
-                "The Meta window did not open.",
-            ));
+            return Err(QdError::WindowNotOpen);
         }
         let pages: Value = http
             .get(format!("http://127.0.0.1:{port}/json"))
@@ -415,7 +411,7 @@ pub(crate) fn wait_callback(port: u16, deadline: Instant) -> Result<String, Stri
             let ws_url = p
                 .get("webSocketDebuggerUrl")
                 .and_then(|u| u.as_str())
-                .ok_or("Sin DevTools.".to_string())?;
+                .ok_or_else(|| QdError::protocol("Sin DevTools."))?;
             // ws://127.0.0.1:port/devtools/page/xxx
             let path = ws_url
                 .splitn(4, '/')
@@ -425,20 +421,16 @@ pub(crate) fn wait_callback(port: u16, deadline: Instant) -> Result<String, Stri
             let mut ws = Ws::connect("127.0.0.1", port, &path)?;
             ws.stream
                 .set_read_timeout(Some(Duration::from_secs(1)))
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| QdError::io("WebSocket", e))?;
             ws.send_text(r#"{"id":1,"method":"Page.enable"}"#)?;
             ws.send_text(r#"{"id":2,"method":"Network.enable"}"#)?;
             loop {
                 if Instant::now() > deadline {
-                    return Err(m(
-                        &crate::cur_lang(),
-                        "El inicio de sesión caducó.",
-                        "Sign-in expired.",
-                    ));
+                    return Err(QdError::SignInExpired);
                 }
                 let text = match ws.recv_text() {
                     Ok(t) => t,
-                    Err(e) if is_timeout(&e) => continue,
+                    Err(e) if e.is_timeout() => continue,
                     Err(e) => return Err(e),
                 };
                 let ev: Value = serde_json::from_str(&text).unwrap_or(Value::Null);

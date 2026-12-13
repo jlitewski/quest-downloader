@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use crate::error::{QdError, QdResult};
 use crate::lang::m;
 
 const FRL_APP: &str = "512466987071624";
@@ -122,7 +123,7 @@ fn chrono_now() -> String {
 // --- DPAPI (sin dependencias extra) ---
 
 #[cfg(windows)]
-pub(crate) fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi(data: &[u8], protect: bool) -> QdResult<Vec<u8>> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Cryptography::{
@@ -142,7 +143,7 @@ pub(crate) fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
         }
     };
     if r.is_err() {
-        return Err(m(&crate::cur_lang(), "DPAPI falló", "DPAPI failed").into());
+        return Err(QdError::Crypto);
     }
     let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec() };
     unsafe {
@@ -154,7 +155,7 @@ pub(crate) fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
 /// En Unix no hay DPAPI: si el llavero no está disponible, los tokens se
 /// guardan tal cual y `meta.bin` se protege con permisos 0600.
 #[cfg(not(windows))]
-pub(crate) fn dpapi(data: &[u8], _protect: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi(data: &[u8], _protect: bool) -> QdResult<Vec<u8>> {
     Ok(data.to_vec())
 }
 
@@ -217,8 +218,8 @@ fn mark_linked(linked: bool) {
     LINKED.store(if linked { 1 } else { 2 }, Ordering::Relaxed);
 }
 
-pub fn save_tokens(tokens: &serde_json::Value) -> Result<(), String> {
-    let raw = serde_json::to_vec(tokens).map_err(|e| e.to_string())?;
+pub fn save_tokens(tokens: &serde_json::Value) -> QdResult<()> {
+    let raw = serde_json::to_vec(tokens)?;
     #[cfg(target_os = "linux")]
     {
         if let Ok(json) = std::str::from_utf8(&raw) {
@@ -236,21 +237,23 @@ pub fn save_tokens(tokens: &serde_json::Value) -> Result<(), String> {
         "llavero no disponible: tokens en data/meta.bin (0600)",
     );
     if let Some(p) = store_path().parent() {
-        std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(p)
+            .map_err(|e| QdError::io("No se pudo crear la carpeta de datos", e))?;
     }
-    std::fs::write(store_path(), enc).map_err(|e| e.to_string())?;
+    std::fs::write(store_path(), enc)
+        .map_err(|e| QdError::io("No se pudo guardar la cuenta", e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(store_path(), std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| QdError::io("No se pudo proteger la cuenta", e))?;
     }
     #[cfg(target_os = "linux")]
     mark_linked(true);
     Ok(())
 }
 
-pub fn load_tokens() -> Result<serde_json::Value, String> {
+pub fn load_tokens() -> QdResult<serde_json::Value> {
     #[cfg(target_os = "linux")]
     {
         if let Some(raw) = keyring_store::load() {
@@ -260,9 +263,9 @@ pub fn load_tokens() -> Result<serde_json::Value, String> {
             }
         }
     }
-    let enc = std::fs::read(store_path()).map_err(|_| "Sin vincular".to_string())?;
+    let enc = std::fs::read(store_path()).map_err(|_| QdError::NotLinked)?;
     let raw = dpapi(&enc, false)?;
-    let value: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+    let value: serde_json::Value = serde_json::from_slice(&raw)?;
     // Migración transparente: fichero antiguo -> llavero del sistema.
     #[cfg(target_os = "linux")]
     {
@@ -324,12 +327,12 @@ pub fn keyring_probe() -> String {
     }
 }
 
-pub fn profile_token() -> Result<String, String> {
+pub fn profile_token() -> QdResult<String> {
     load_tokens()?
         .get("profile")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
-        .ok_or_else(|| "Sin vincular: pulsa Vincular cuenta Meta.".to_string())
+        .ok_or(QdError::NotLinked)
 }
 
 // --- Peticiones a Meta ---
@@ -349,7 +352,7 @@ fn client() -> &'static reqwest::blocking::Client {
     })
 }
 
-pub fn post(url: &str, fields: &[(&str, &str)], step: &str) -> Result<serde_json::Value, String> {
+pub fn post(url: &str, fields: &[(&str, &str)], step: &str) -> QdResult<serde_json::Value> {
     let mut form = std::collections::HashMap::new();
     for (k, v) in fields {
         form.insert(*k, *v);
@@ -359,13 +362,16 @@ pub fn post(url: &str, fields: &[(&str, &str)], step: &str) -> Result<serde_json
         Ok(r) => r,
         Err(e) => {
             log(step, "red", "-");
-            return Err(format!(
-                "{step}: {} ({e})",
-                m(
-                    &crate::cur_lang(),
-                    "Meta no respondió",
-                    "Meta did not respond"
-                )
+            return Err(QdError::network(
+                format!(
+                    "{step}: {}",
+                    m(
+                        &crate::cur_lang(),
+                        "Meta no respondió",
+                        "Meta did not respond"
+                    )
+                ),
+                e,
             ));
         }
     };
@@ -384,44 +390,25 @@ pub fn post(url: &str, fields: &[(&str, &str)], step: &str) -> Result<serde_json
     log(step, &status.to_string(), &code);
     let bad = !data.is_object() || data.get("error").is_some() || data.get("errors").is_some();
     if bad && code == "190" {
-        return Err(format!(
-            "{step}: {}",
-            m(
-                &crate::cur_lang(),
-                "tu sesión de Meta caducó. Desvincula y vuelve a vincular.",
-                "your Meta session expired. Unlink and link again."
-            )
-        ));
+        return Err(QdError::SessionExpired);
     }
     if bad && status == 500 {
-        return Err(format!(
-            "{step}: {} ({code}). {}", m(&crate::cur_lang(), "Meta devolvió 500", "Meta returned 500"), m(&crate::cur_lang(), "Suele ser de la cuenta: completa la verificación pendiente en meta.com, cierra sesiones antiguas y vuelve a vincular.", "It is usually the account: complete the pending verification at meta.com, close old sessions and link again.")
-        ));
+        return Err(QdError::Http500 {
+            step: step.to_string(),
+            code,
+        });
     }
     if bad {
-        return Err(format!(
-            "{step}: {} (http={status}, code={code}). {}",
-            m(
-                &crate::cur_lang(),
-                "Meta rechazó la petición",
-                "Meta rejected the request"
-            ),
-            m(
-                &crate::cur_lang(),
-                "Desvincula y vuelve a vincular.",
-                "Unlink and link again."
-            )
-        ));
+        return Err(QdError::Rejected {
+            step: step.to_string(),
+            status,
+            code,
+        });
     }
     Ok(data)
 }
 
-pub fn query(
-    token: &str,
-    doc: &str,
-    variables: &str,
-    step: &str,
-) -> Result<serde_json::Value, String> {
+pub fn query(token: &str, doc: &str, variables: &str, step: &str) -> QdResult<serde_json::Value> {
     post(
         GRAPH,
         &[
@@ -500,7 +487,7 @@ pub struct LibGame {
     pub cover: String,
 }
 
-pub fn fetch_library(token: &str) -> Result<(String, String, Vec<LibGame>), String> {
+pub fn fetch_library(token: &str) -> QdResult<(String, String, Vec<LibGame>)> {
     let resp = query(token, LIBRARY_DOC, "{}", "biblioteca")?;
     let viewer = resp.get("data").and_then(|d| d.get("viewer"));
     let user = viewer.and_then(|v| v.get("user"));
@@ -508,11 +495,7 @@ pub fn fetch_library(token: &str) -> Result<(String, String, Vec<LibGame>), Stri
         .and_then(|u| u.get("active_entitlements"))
         .or_else(|| viewer.and_then(|v| v.get("active_entitlements")));
     let Some(conn) = conn else {
-        return Err(m(
-            &crate::cur_lang(),
-            "Meta no devolvió tu biblioteca. Vuelve a vincular.",
-            "Meta did not return your library. Link again.",
-        ));
+        return Err(QdError::NoLibrary);
     };
     let items: Vec<serde_json::Value> = nodes(conn)
         .into_iter()
@@ -620,7 +603,7 @@ fn u64_of(v: Option<&serde_json::Value>) -> u64 {
         .unwrap_or(0)
 }
 
-pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
+pub fn plan(token: &str, app_id: &str) -> QdResult<Plan> {
     let step = format!("juego {app_id}");
     let vars = serde_json::json!({ "applicationID": app_id }).to_string();
     let node = query(token, "2885322071572384", &vars, &step)?
@@ -683,19 +666,11 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
             }
             let binary = serde_json::Value::Object(binary);
             if binary.get("platform").and_then(|p| p.as_str()) != Some("PC") {
-                return Err(m(
-                    &crate::cur_lang(),
-                    "Lo que devolvió Meta no es un build de PC.",
-                    "What Meta returned is not a PC build.",
-                ));
+                return Err(QdError::NotPcBuild);
             }
             let fname = str_of(binary.get("file_name"));
             if fname.is_empty() || str_of(binary.get("uri")).is_empty() {
-                return Err(m(
-                    &crate::cur_lang(),
-                    "Meta no devolvió ZIP descargable.",
-                    "Meta did not return a downloadable ZIP.",
-                ));
+                return Err(QdError::NoDownloadableZip);
             }
             return Ok(Plan {
                 name: application
@@ -731,11 +706,7 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
         if listing.get("id").and_then(|v| v.as_str()).unwrap_or("") != app_id
             || !quest_app(&listing)
         {
-            return Err(m(
-                &crate::cur_lang(),
-                "Meta no devolvió un build de Quest para este juego.",
-                "Meta did not return a Quest build for this game.",
-            ));
+            return Err(QdError::NotQuestBuild);
         }
         released = listing
             .get("latest_supported_binary")
@@ -787,11 +758,7 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
         builds = std::iter::once(merged_v).chain(rest).collect();
     }
     let Some(selected) = builds.into_iter().next() else {
-        return Err(m(
-            &crate::cur_lang(),
-            "Meta no devolvió ningún build descargable de Quest.",
-            "Meta did not return any downloadable Quest build.",
-        ));
+        return Err(QdError::NoQuestBuild);
     };
     let sid = selected
         .get("id")
@@ -818,11 +785,7 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
             .unwrap_or("")
             .is_empty()
     {
-        return Err(m(
-            &crate::cur_lang(),
-            "Lo que devolvió Meta no es un APK de Quest.",
-            "What Meta returned is not a Quest APK.",
-        ));
+        return Err(QdError::NotQuestApk);
     }
     let mut files = vec![mk(
         str_of(binary.get("id")),
@@ -852,11 +815,7 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
         .and_then(|c| c.as_u64())
         .unwrap_or(0);
     if count > assets.len() as u64 {
-        return Err(m(
-            &crate::cur_lang(),
-            "Meta devolvió una lista incompleta; no se descarga nada.",
-            "Meta returned an incomplete list; nothing will be downloaded.",
-        ));
+        return Err(QdError::IncompleteAssets);
     }
     let mut optional = vec![];
     for a in assets {
@@ -902,19 +861,13 @@ pub fn plan(token: &str, app_id: &str) -> Result<Plan, String> {
     })
 }
 
-pub fn delivery_token(profile: &str) -> Result<String, String> {
+pub fn delivery_token(profile: &str) -> QdResult<String> {
     let url = format!("https://graph.oculus.com/authenticate_application?app_id={DELIVERY_APP}");
     let r = post(&url, &[("access_token", profile)], "descarga")?;
     r.get("access_token")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
-        .ok_or_else(|| {
-            m(
-                &crate::cur_lang(),
-                "Meta no devolvió el token de descarga. Vuelve a vincular.",
-                "Meta did not return the download token. Link again.",
-            )
-        })
+        .ok_or(QdError::NoDownloadToken)
 }
 
 fn enc(v: &str) -> String {
@@ -936,7 +889,7 @@ fn dec_pair(qs: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-pub fn file_url(file: &PlanFile, token: &str) -> Result<String, String> {
+pub fn file_url(file: &PlanFile, token: &str) -> QdResult<String> {
     if !file.uri.is_empty() {
         let (base, qs) = match file.uri.split_once('?') {
             Some((b, q)) => (b.to_string(), q.to_string()),
@@ -959,11 +912,7 @@ pub fn file_url(file: &PlanFile, token: &str) -> Result<String, String> {
         return Ok(file.uri.clone());
     }
     if !file.id.chars().all(|c| c.is_ascii_digit()) || file.id.is_empty() {
-        return Err(m(
-            &crate::cur_lang(),
-            "Meta devolvió un id de archivo inválido.",
-            "Meta returned an invalid file id.",
-        ));
+        return Err(QdError::InvalidFileId);
     }
     Ok(format!(
         "https://securecdn.oculus.com/binaries/download/?id={}&access_token={}",
@@ -979,7 +928,7 @@ fn free_port() -> std::io::Result<u16> {
 }
 
 #[cfg(windows)]
-pub(crate) fn edge_path() -> Result<String, String> {
+pub(crate) fn edge_path() -> QdResult<String> {
     for p in [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
@@ -988,23 +937,22 @@ pub(crate) fn edge_path() -> Result<String, String> {
             return Ok(p.to_string());
         }
     }
-    Err(m(
+    Err(QdError::unsupported(m(
         &crate::cur_lang(),
         "Instala Microsoft Edge para vincular la cuenta.",
         "Install Microsoft Edge to link the account.",
-    )
-    .into())
+    )))
 }
 
 /// Navegador de reserva para reintentar el login (Chromium/CDP).
 #[cfg(not(windows))]
-pub(crate) fn edge_path() -> Result<String, String> {
+pub(crate) fn edge_path() -> QdResult<String> {
     crate::browser::chromium_path().ok_or_else(|| {
-        m(
+        QdError::unsupported(m(
             &crate::cur_lang(),
             "Instala Chrome, Chromium o Edge para vincular la cuenta.",
             "Install Chrome, Chromium or Edge to link the account.",
-        )
+        ))
     })
 }
 
@@ -1123,7 +1071,7 @@ fn url_decode(s: &str) -> String {
     out
 }
 
-pub fn sign_in() -> Result<String, String> {
+pub fn sign_in() -> QdResult<String> {
     let started = post(
         &format!("{META}/webview_tokens_query"),
         &[("access_token", CLIENT)],
@@ -1138,17 +1086,13 @@ pub fn sign_in() -> Result<String, String> {
         .and_then(|v| v.as_str())
         .unwrap_or("");
     if challenge.is_empty() || etoken.is_empty() {
-        return Err(m(
-            &crate::cur_lang(),
-            "Meta no devolvió el desafío de inicio de sesión.",
-            "Meta did not return the sign-in challenge.",
-        ));
+        return Err(QdError::NoChallenge);
     }
     let confirm = format!(
         "https://auth.meta.com/native_sso/confirm?native_app_id={FRL_APP}&source_app_id={FRL_APP}&native_sso_etoken={}",
         enc(etoken)
     );
-    let port = free_port().map_err(|e| e.to_string())?;
+    let port = free_port()?;
     let profile = crate::websess::web_profile();
     std::fs::create_dir_all(&profile).ok();
     // Login en el navegador predeterminado (Chromium, Firefox o Edge).
@@ -1158,19 +1102,11 @@ pub fn sign_in() -> Result<String, String> {
     let qs = callback.split_once('?').map(|(_, q)| q).unwrap_or("");
     let expected = &sha256_hex(challenge.as_bytes())[..16];
     if parse_query(qs, "token") != expected {
-        return Err(m(
-            &crate::cur_lang(),
-            "La respuesta no coincide con esta sesión.",
-            "The response does not match this session.",
-        ));
+        return Err(QdError::SessionMismatch);
     }
     let blob = parse_query(qs, "blob");
     if blob.is_empty() {
-        return Err(m(
-            &crate::cur_lang(),
-            "Meta no devolvió credenciales.",
-            "Meta did not return credentials.",
-        ));
+        return Err(QdError::NoCredentials);
     }
     let account = post(
         &format!("{META}/webview_blobs_decrypt"),
@@ -1184,11 +1120,7 @@ pub fn sign_in() -> Result<String, String> {
     .get("access_token")
     .and_then(|v| v.as_str())
     .map(|s| s.to_string())
-    .ok_or(m(
-        &crate::cur_lang(),
-        "Meta no devolvió el token de cuenta.",
-        "Meta did not return the account token.",
-    ))?;
+    .ok_or(QdError::NoAccountToken)?;
     let vars = serde_json::json!({ "app_id": PROFILE_APP }).to_string();
     let result = post(
         &format!("{META}/graphql"),
@@ -1206,11 +1138,7 @@ pub fn sign_in() -> Result<String, String> {
         .and_then(|t| t.get(0))
         .and_then(|t| t.get("access_token"))
         .and_then(|v| v.as_str())
-        .ok_or(m(
-            &crate::cur_lang(),
-            "Meta no devolvió el token del perfil Quest.",
-            "Meta did not return the Quest profile token.",
-        ))?;
+        .ok_or(QdError::NoProfileToken)?;
     save_tokens(&serde_json::json!({ "profile": profile_token }))?;
     // La biblioteca puede dar 500 en algunas cuentas; no bloquea el vinculado.
     let alias = fetch_library(profile_token)

@@ -1,5 +1,7 @@
 //! Sondas de diagnóstico invocadas con `--probe-*`.
 
+use crate::error::QdResult;
+
 pub(crate) fn handle() -> bool {
     if std::env::args().any(|a| a == "--probe-browser") {
         match crate::browser::detect() {
@@ -152,7 +154,7 @@ pub(crate) fn handle() -> bool {
             .map(|(_, v)| v.to_string())
             .unwrap_or_default();
         let (doc, vars) = p.split_once(',').unwrap_or(("", ""));
-        match (|| -> Result<(), String> {
+        match (|| -> QdResult<()> {
             let token = crate::meta_auth::profile_token()?;
             let v = crate::meta_auth::query(&token, doc, vars, "sonda")?;
             let s = serde_json::to_string(&v).unwrap_or_default();
@@ -170,7 +172,7 @@ pub(crate) fn handle() -> bool {
             .split_once('=')
             .map(|(_, v)| v.to_string())
             .unwrap_or_default();
-        match (|| -> Result<(), String> {
+        match (|| -> QdResult<()> {
             let token = crate::meta_auth::profile_token()?;
             let vars = serde_json::json!({ "itemId": app, "hmdType": "EUREKA" }).to_string();
             let item = crate::meta_auth::query(&token, "6549406941839522", &vars, "ficha")?
@@ -254,7 +256,7 @@ pub(crate) fn handle() -> bool {
             .split_once('=')
             .map(|(_, v)| v.to_string())
             .unwrap_or_default();
-        match (|| -> Result<(), String> {
+        match (|| -> QdResult<()> {
             let token = crate::meta_auth::profile_token()?;
             let p = crate::meta_auth::plan(&token, &app)?;
             println!(
@@ -266,8 +268,7 @@ pub(crate) fn handle() -> bool {
             let delivery = crate::meta_auth::delivery_token(&token)?;
             let http = reqwest::blocking::Client::builder()
                 .timeout(std::time::Duration::from_secs(25))
-                .build()
-                .map_err(|e| e.to_string())?;
+                .build()?;
             for f in &p.files {
                 let url = crate::meta_auth::file_url(f, &delivery).unwrap_or_default();
                 println!(
@@ -340,7 +341,7 @@ pub(crate) fn handle() -> bool {
         return true;
     }
     if std::env::args().any(|a| a == "--probe-lib") {
-        let out = (|| -> Result<(String, String, Vec<crate::meta_auth::LibGame>), String> {
+        let out = (|| -> QdResult<(String, String, Vec<crate::meta_auth::LibGame>)> {
             let token = crate::meta_auth::profile_token()?;
             crate::meta_auth::fetch_library(&token)
         })();
@@ -356,7 +357,7 @@ pub(crate) fn handle() -> bool {
         return true;
     }
     if std::env::args().any(|a| a == "--probe-page") {
-        let out = (|| -> Result<serde_json::Value, String> {
+        let out = (|| -> QdResult<serde_json::Value> {
             let token = crate::meta_auth::profile_token()?;
             crate::meta_auth::query(&token, "4850747515044496", r#"{"first":200}"#, "pagina")
         })();
@@ -670,7 +671,7 @@ pub(crate) fn handle() -> bool {
         return true;
     }
     if std::env::args().any(|a| a == "--probe-sync") {
-        let out = (|| -> Result<(String, String, Vec<crate::meta_auth::LibGame>), String> {
+        let out = (|| -> QdResult<(String, String, Vec<crate::meta_auth::LibGame>)> {
             let token = crate::meta_auth::profile_token()?;
             crate::meta_auth::fetch_library(&token)
         })();
