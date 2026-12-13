@@ -288,7 +288,7 @@ impl App {
             {
                 self.do_search();
             }
-            if self.searching {
+            if self.tasks.search.is_busy() {
                 ui.spinner();
             }
         });

@@ -1,8 +1,10 @@
 //! Application state and actions.
 
 mod downloads;
+mod events;
 mod library;
 mod sync;
+mod tasks;
 
 use crate::desktop::{load_icon, load_ui_icon, setup_fonts};
 use crate::downloader::DownloadManager;
@@ -22,16 +24,12 @@ pub(crate) struct App {
     pub(crate) selected: Option<String>,
     pub(crate) query: String,
     pub(crate) results: Vec<oculusdb::StoreApp>,
-    pub(crate) searching: bool,
-    pub(crate) syncing: bool,
-    pub(crate) verifying: bool,
-    pub(crate) verify_pending: bool,
+    pub(crate) tasks: tasks::Tasks,
     pub(crate) covers_scan: bool,
     pub(crate) lib_total: usize,
     pub(crate) lib_owned: usize,
     pub(crate) last_refresh: std::time::Instant,
     pub(crate) dl_reported: std::collections::HashSet<String>,
-    pub(crate) linking: bool,
     pub(crate) bypass_500: bool,
     pub(crate) pre_sync_owned: usize,
     pub(crate) plat_checked: bool,
@@ -40,7 +38,6 @@ pub(crate) struct App {
     pub(crate) tx: mpsc::Sender<AsyncMsg>,
     pub(crate) plan_dlg: Option<PlanDlg>,
     pub(crate) plan_app: Option<store::Game>,
-    pub(crate) plan_pending: bool,
     pub(crate) import_open: bool,
     pub(crate) import_text: String,
     pub(crate) confirm_del: bool,
@@ -70,16 +67,12 @@ impl App {
             selected: None,
             query: String::new(),
             results: vec![],
-            searching: false,
-            syncing: false,
-            verifying: false,
-            verify_pending: false,
+            tasks: tasks::Tasks::default(),
             covers_scan: true,
             lib_total: 0,
             lib_owned: 0,
             last_refresh: std::time::Instant::now(),
             dl_reported: std::collections::HashSet::new(),
-            linking: false,
             bypass_500: false,
             pre_sync_owned: 0,
             plat_checked: false,
@@ -88,7 +81,6 @@ impl App {
             tx,
             plan_dlg: None,
             plan_app: None,
-            plan_pending: false,
             import_open: false,
             import_text: String::new(),
             confirm_del: false,

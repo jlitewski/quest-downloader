@@ -8,10 +8,9 @@ use crate::{meta_auth, store};
 
 impl App {
     pub(crate) fn do_sync(&mut self) {
-        if !meta_auth::is_linked() || self.syncing {
+        if !meta_auth::is_linked() || !self.tasks.sync.start() {
             return;
         }
-        self.syncing = true;
         self.bypass_500 = false;
         self.pre_sync_owned = store::library_all().iter().filter(|g| g.owned).count();
         self.status = tr(&self.lang, "Syncing library…");
@@ -35,10 +34,9 @@ impl App {
     }
 
     pub(crate) fn do_import_orders(&mut self) {
-        if self.syncing {
+        if !self.tasks.sync.start() {
             return;
         }
-        self.syncing = true;
         self.status = tr(&self.lang, "Importing orders… stay in the window");
         crate::meta_auth::note("orders", "importing");
         let tx = self.tx.clone();
@@ -116,7 +114,6 @@ impl App {
         // Insert without deleting: does not touch existing entries (a sync with 500 empties nothing).
         // No duplicates by name (expanded bundles, editions).
         Self::insert_import_games(&games);
-        self.syncing = false;
         self.refresh_library();
         self.ensure_covers();
         self.verify_platforms();
@@ -162,7 +159,6 @@ impl App {
         // Enrichment (price/size/package) runs in the background:
         // doing one HTTP request per game here froze the UI until
         // the whole catalog finished.
-        self.syncing = false;
         self.status.clear();
         self.refresh_library();
         self.ensure_covers();
@@ -177,14 +173,13 @@ impl App {
     }
 
     pub(crate) fn do_link(&mut self) {
-        if self.linking {
-            return;
-        }
         if meta_auth::is_linked() {
             self.do_unlink();
             return;
         }
-        self.linking = true;
+        if !self.tasks.link.start() {
+            return;
+        }
         self.status = tr(&self.lang, "Linking… finish in the browser");
         let tx = self.tx.clone();
         std::thread::spawn(move || {

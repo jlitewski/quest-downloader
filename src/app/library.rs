@@ -89,10 +89,9 @@ impl App {
 
     pub(crate) fn do_search(&mut self) {
         let q = self.query.trim().to_string();
-        if q.is_empty() || self.searching {
+        if q.is_empty() || !self.tasks.search.start() {
             return;
         }
-        self.searching = true;
         let tx = self.tx.clone();
         let linked = meta_auth::is_linked();
         // Ownership already known (sync/orders). It is the reliable source; the
@@ -147,11 +146,10 @@ impl App {
     /// Uses OculusDB (third-party, no Meta limit) with caching in the card.
     pub(crate) fn verify_platforms(&mut self) {
         // One pass at a time; if another is requested, chain it when done.
-        if self.verifying {
-            self.verify_pending = true;
+        if !self.tasks.verify.start() {
+            self.tasks.verify.queue();
             return;
         }
-        self.verifying = true;
         let tx = self.tx.clone();
         let lang = self.lang.clone();
         std::thread::spawn(move || {

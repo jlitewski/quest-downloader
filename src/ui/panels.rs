@@ -77,13 +77,13 @@ impl App {
                             self.do_unlink();
                         }
                     } else {
-                        let label = if self.linking {
+                        let label = if self.tasks.link.is_busy() {
                             tr(lang, "Linking…")
                         } else {
                             tr(lang, "Link Meta account")
                         };
                         if ui
-                            .add_enabled(!self.linking, egui::Button::new(label))
+                            .add_enabled(!self.tasks.link.is_busy(), egui::Button::new(label))
                             .clicked()
                         {
                             self.do_link();

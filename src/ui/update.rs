@@ -14,7 +14,7 @@ impl eframe::App for App {
             self.plat_checked = true;
             self.verify_platforms();
         }
-        if self.syncing {
+        if self.tasks.sync.is_busy() {
             // Live progress during sync/import.
             ctx.request_repaint();
         }
