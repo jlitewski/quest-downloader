@@ -46,6 +46,8 @@ pub(crate) enum AsyncMsg {
         app: String,
         job: String,
     },
+    /// Cover pass finished (missing or forced refresh).
+    CoversDone,
     /// Failure while preparing a download (token, plan or URL).
     DownloadFailed(QdError),
 }

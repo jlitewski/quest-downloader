@@ -62,6 +62,7 @@ pub(crate) struct Tasks {
     pub(crate) link: TaskState,
     pub(crate) plan: TaskState,
     pub(crate) search: TaskState,
+    pub(crate) covers: TaskState,
 }
 
 impl Tasks {
@@ -72,6 +73,7 @@ impl Tasks {
             || self.link.is_busy()
             || self.plan.is_busy()
             || self.search.is_busy()
+            || self.covers.is_busy()
     }
 }
 
@@ -122,5 +124,6 @@ mod tests {
         lane!(link);
         lane!(plan);
         lane!(search);
+        lane!(covers);
     }
 }

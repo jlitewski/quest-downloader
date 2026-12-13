@@ -27,7 +27,17 @@ impl App {
 
     /// Fetches missing cover art; `force` re-downloads covers that already
     /// exist so an explicit refresh picks up updated artwork.
-    pub(crate) fn ensure_covers(&self, force: bool) {
+    pub(crate) fn ensure_covers(&mut self, force: bool) {
+        if !self.tasks.covers.start() {
+            // Any request made during a pass runs once more afterwards, so games
+            // added by a sync still get a cover; force upgrades that rerun.
+            self.tasks.covers.queue();
+            if force && !self.covers_forced_pass {
+                self.covers_force = true;
+            }
+            return;
+        }
+        self.covers_forced_pass = force;
         let tx = self.tx.clone();
         let games = store::library_all()
             .into_iter()
@@ -40,7 +50,9 @@ impl App {
                     continue;
                 }
                 let mut urls = vec![];
-                if !g.art_url.is_empty() {
+                // A forced refresh prefers predictable/current sources first:
+                // the stored URL may still serve the old artwork.
+                if !force && !g.art_url.is_empty() {
                     urls.push(g.art_url.clone());
                 }
                 // QSDB: predictable covers with no Meta limit.
@@ -50,19 +62,35 @@ impl App {
                 if !g.image_url.is_empty() {
                     urls.push(g.image_url.clone());
                 }
-                urls.extend(oculusdb::artwork_list(&g.id));
+                if force && !g.art_url.is_empty() {
+                    urls.push(g.art_url.clone());
+                }
+                let save = |url: &str| match oculusdb::download_cover(url) {
+                    Ok(bytes) => {
+                        std::fs::create_dir_all(store::covers_dir()).ok();
+                        std::fs::write(&dest, &bytes).ok();
+                        tx.send(AsyncMsg::Cover(g.id.clone(), bytes)).ok();
+                        true
+                    }
+                    Err(_) => false,
+                };
+                let mut saved = false;
                 for u in urls {
-                    match oculusdb::download_cover(&u) {
-                        Ok(bytes) => {
-                            std::fs::create_dir_all(store::covers_dir()).ok();
-                            std::fs::write(&dest, &bytes).ok();
-                            tx.send(AsyncMsg::Cover(g.id.clone(), bytes)).ok();
+                    if save(&u) {
+                        saved = true;
+                        break;
+                    }
+                }
+                if !saved {
+                    // Extra metadata request only when the predictable URLs fail.
+                    for u in oculusdb::artwork_list(&g.id) {
+                        if save(&u) {
                             break;
                         }
-                        Err(_) => continue,
                     }
                 }
             }
+            tx.send(AsyncMsg::CoversDone).ok();
         });
     }
 

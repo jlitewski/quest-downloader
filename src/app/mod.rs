@@ -26,6 +26,10 @@ pub(crate) struct App {
     pub(crate) results: Vec<oculusdb::StoreApp>,
     pub(crate) tasks: tasks::Tasks,
     pub(crate) covers_scan: bool,
+    /// A forced cover refresh was requested while another pass was running.
+    pub(crate) covers_force: bool,
+    /// The running cover pass re-downloads existing files.
+    pub(crate) covers_forced_pass: bool,
     pub(crate) lib_total: usize,
     pub(crate) lib_owned: usize,
     pub(crate) last_refresh: std::time::Instant,
@@ -76,6 +80,8 @@ impl App {
             results: vec![],
             tasks: tasks::Tasks::default(),
             covers_scan: true,
+            covers_force: false,
+            covers_forced_pass: false,
             lib_total: 0,
             lib_owned: 0,
             last_refresh: std::time::Instant::now(),

@@ -63,11 +63,22 @@ impl App {
             AsyncMsg::RiftStatus(s) => self.status = s,
             AsyncMsg::RiftDone(()) => self.refresh_library(),
             AsyncMsg::PlatformDone((added, removed)) => self.on_platform_done(added, removed),
+            AsyncMsg::CoversDone => {
+                let rerun = self.tasks.covers.finish("covers");
+                self.covers_forced_pass = false;
+                if rerun {
+                    let force = std::mem::take(&mut self.covers_force);
+                    self.ensure_covers(force);
+                }
+            }
             AsyncMsg::Plan(id, r) => {
                 self.tasks.plan.finish("plan");
                 self.on_plan(id, r);
             }
-            AsyncMsg::Cover(id, bytes) => self.load_cover(ctx, &id, &bytes),
+            AsyncMsg::Cover(id, bytes) => {
+                self.load_cover(ctx, &id, &bytes);
+                ctx.request_repaint();
+            }
             AsyncMsg::JobAdded { app, job } => {
                 self.game_jobs.entry(app).or_default().push(job);
             }
